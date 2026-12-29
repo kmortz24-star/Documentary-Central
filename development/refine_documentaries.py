@@ -26,7 +26,26 @@ GATES={
 "food-travel":"food documentary|cooking|culinary|chef|restaurant|tourism|gastronomy|cuisine|road trip|travel documentary|travel show|travel series|travelogue",
 "business-money":"financial crisis|stock market|financial fraud|economics|entrepreneur|corporation|capitalism|banking|wall street|economic history|business documentary|finance|corporate fraud|economic documentary|financial documentary"
 }
+GATES["mind-human-behavior"]+="|human psychology|psychological|psychological research|psychological study|neuropsychology|behavioral science|behavioural science|human brain|brain research|brain function|human cognition|cognitive science|mental illness|mental health|psychotherapy|psychologist|psychiatrist|behavioral psychology|human nature|human emotions|decision making|social psychology|human consciousness|mindfulness|human intelligence"
+GATES["adventure-survival"]+="|jungle survival|wilderness survival|struggle for survival|survival expedition|mountain expedition|ocean expedition|search and rescue|solo journey"
+GATES["ancient-history"]+="|ancient civilization|egyptology|archaeological excavation|ancient egyptian|roman history|ancient empires|ancient temples|archaeological discoveries"
+GATES["disasters"]+="|air crash|aircraft crash|rescue operation|catastrophic event|disaster recovery|maritime disaster|environmental disaster"
+GATES["cults-scams-crime"]+="|pyramid scheme|financial crime|criminal documentary"
+GATES["business-money"]+="|pyramid scheme|hedge fund|financial markets|corporate scandal"
 OVERRIDES={
+"tt0069090":(["music-entertainment"],["ancient-history"]),
+"tt3762912":(["business-money","cults-scams-crime"],["ancient-history","health-medicine"]),
+"tt32493765":(["nature-wildlife"],["disasters","ancient-history"]),
+"tt8420184":(["sports"],["music-entertainment"]),
+"tt15384346":(["music-entertainment"],["cults-scams-crime","conspiracies-mysteries"]),
+"tt21340412":(["nature-wildlife"],["mind-human-behavior"]),
+"tt11937680":(["nature-wildlife"],["adventure-survival"]),
+"tt5929776":(["nature-wildlife","society-culture"],["disasters"]),
+"tt9098872":(["adventure-survival","disasters"],[]),
+"tt34058121":(["adventure-survival","disasters"],[]),
+"tt0145046":(["modern-history-war","adventure-survival","biography"],["disasters"]),
+"tt14055432":(["health-medicine","cults-scams-crime"],["conspiracies-mysteries"]),
+
 "tt35237771":(["nature-wildlife"],["paranormal"]),
 "tt0081846":(["science-engineering","space-universe"],["modern-history-war","adventure-survival","food-travel"]),
 "tt6769208":(["nature-wildlife"],["science-engineering","adventure-survival"]),
@@ -51,6 +70,13 @@ def refine(x):
         if fit>=4: scores[key]={"fit":fit,"evidence":evidence}
     if "nature-wildlife" in scores and "ancient-history" in scores and any(matches(t," ".join(kw)+overview+title) for t in ("dinosaur","dinosaurs","paleontology")) and not any(matches(t," ".join(kw)+title) for t in ("archaeology","archeology","ancient civilization")):
         scores.pop("ancient-history",None)
+    # Suppress incidental context and ambiguous keyword phrases.
+    tags=" ".join(kw)
+    if matches("pyramid scheme",tags):scores.pop("ancient-history",None)
+    if any(matches(t,tags) for t in ("concert film","music concert","live performance")) and not any(matches(t,tags) for t in ("archaeology","archeology","ancient history")):scores.pop("ancient-history",None)
+    if any(matches(t,tags) for t in ("making of","based on tv series","behind the scenes")) and not any(matches(t,tags) for t in ("true crime","crime documentary","criminal investigation")):scores.pop("cults-scams-crime",None)
+    if "sports" in scores and set(scores.get("music-entertainment",{}).get("evidence",[])) <= {"behind the scenes","actor","music"}:scores.pop("music-entertainment",None)
+    if any(matches(t,tags) for t in ("animal psychology","animal intelligence","animal behavior","animal behaviour")) and not any(matches(t,tags) for t in ("human psychology","human behavior","human behaviour","human brain")):scores.pop("mind-human-behavior",None)
     add,remove=OVERRIDES.get(x["id"],([],[]))
     for key in remove:scores.pop(key,None)
     for key in add:scores[key]={"fit":max(12,scores.get(key,{}).get("fit",0)),"evidence":["editorial review"]}
@@ -87,17 +113,33 @@ def main():
         r.shuffle(result)
         return result
     today=dt.date.today()
+    def recent_score(x):
+        def parse(v):
+            try:return dt.date.fromisoformat(v or "")
+            except ValueError:return None
+        dates=[parse(x.get("date"))]
+        if x["type"]=="series":
+            dates.append(parse(x.get("last_air_date")))
+        past=[(today-v).days for v in dates if v and v<=today]
+        age=min(past,default=9999)
+        if age>84:return None
+        # Distinguish a new release/returning series from an upcoming title.
+        freshness=4 if age<=14 else 2.7 if age<=28 else 1.2 if age<=56 else .15
+        return freshness+score(x)*.6+min(2,math.log10(x.get("popularity",0)+1))*.55+(.35 if preferred(x) else 0)
+    recent=[(recent_score(x),x) for x in ranked]
+    trending=[x for _,x in sorted([(v,x) for v,x in recent if v is not None],key=lambda a:(-a[0],a[1]["id"]))[:70]]
     shuffle=choose(list(eligible.values()),200,.75,str(today),25)
     must=choose([x for x in ranked if x.get("vote_count",0)>=30 and x.get("vote_average",0)>=7],200,.85,str(today.isocalendar()[:2]),25)
     movies=[x for x in ranked if x["type"]=="movie"][:300]
     out=Path(a.out);out.mkdir(parents=True,exist_ok=True)
     with gzip.open(out/"documentary-master-preview.json.gz","wt",encoding="utf-8") as f:json.dump(data,f,ensure_ascii=False)
     preview={k:[{"title":x["title"],"id":x["id"],"score":x["score"],"subjects":x["subjects"]} for x in row[:50]] for k,row in rows.items()}
-    for k,row in (("must-watch",must),("daily-shuffle",shuffle),("documentary-movies",movies)):preview[k]=[{"title":x["title"],"id":x["id"],"score":x["score"],"subjects":x["subjects"]} for x in row]
+    for k,row in (("new-trending",trending),("must-watch",must),("daily-shuffle",shuffle),("documentary-movies",movies)):preview[k]=[{"title":x["title"],"id":x["id"],"score":x["score"],"subjects":x["subjects"]} for x in row]
     (out/"review.json").write_text(json.dumps(preview,indent=2,ensure_ascii=False))
-    assert all(len({x["id"] for x in row})==len(row) for row in [*rows.values(),must,shuffle,movies])
-    audit={"master":len(data),"unclassified":sum(not x["subjects"] for x in data),"counts":{k:len(v) for k,v in rows.items()},"must_watch":{"count":len(must),"primary":sum(map(preferred,must))},"daily_shuffle":{"count":len(shuffle),"primary":sum(map(preferred,shuffle))}}
+    assert all(len({x["id"] for x in row})==len(row) for row in [*rows.values(),must,shuffle,movies,trending])
+    audit={"master":len(data),"new_trending":len(trending),"unclassified":sum(not x["subjects"] for x in data),"counts":{k:len(v) for k,v in rows.items()},"must_watch":{"count":len(must),"primary":sum(map(preferred,must))},"daily_shuffle":{"count":len(shuffle),"primary":sum(map(preferred,shuffle))}}
     (out/"audit.json").write_text(json.dumps(audit,indent=2))
     print(json.dumps(audit,indent=2))
+    print("new-trending:", " | ".join(x["title"] for x in trending[:15]))
     for k,row in rows.items():print(k,":"," | ".join(x["title"] for x in row[:8]))
 if __name__=="__main__":main()
