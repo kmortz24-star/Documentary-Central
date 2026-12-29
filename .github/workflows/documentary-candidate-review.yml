@@ -1,0 +1,44 @@
+name: Documentary Depot - candidate review
+on:
+  push:
+    branches: [depot-test]
+    paths:
+      - development/scan_documentaries.py
+      - .github/workflows/documentary-candidate-review.yml
+  workflow_dispatch:
+permissions:
+  contents: read
+concurrency:
+  group: documentary-candidate-review
+  cancel-in-progress: false
+jobs:
+  scan:
+    runs-on: ubuntu-latest
+    timeout-minutes: 90
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-python@v5
+        with:
+          python-version: '3.12'
+      - name: Test scanner compilation and representative classification
+        run: |
+          python -m py_compile development/scan_documentaries.py
+          python - <<'PY'
+          import sys
+          sys.path.insert(0, "development")
+          from scan_documentaries import ROWS, PRIMARY, classify, rank
+          assert len(ROWS) == 20 and len(PRIMARY) == 12
+          assert "space-universe" in classify(dict(title="Cosmos", keywords=["astronomy"], overview=""))
+          assert not classify(dict(title="Untitled", keywords=[], overview="A story about a war."))
+          assert rank(dict(vote_average=8.5, vote_count=1000, popularity=20)) > rank(dict(vote_average=10, vote_count=1, popularity=20))
+          PY
+      - name: Generate initial documentary master and review
+        env:
+          TMDB_API_KEY: ${{ secrets.TMDB_API_KEY }}
+        run: python development/scan_documentaries.py --out review
+      - uses: actions/upload-artifact@v4
+        with:
+          name: documentary-depot-candidate-review
+          path: review/
+          if-no-files-found: error
+          retention-days: 30
