@@ -1,5 +1,8 @@
-name: Documentary Depot - TEST site build
+name: Documentary Depot - Automatic TEST refresh
 on:
+  workflow_dispatch:
+  schedule:
+    - cron: '7 9 * * *'
   push:
     branches: [main]
     paths:
@@ -7,34 +10,87 @@ on:
       - development/refine_documentaries.py
       - development/scan_documentaries.py
       - development/seed_requested_titles.py
+      - development/refresh_documentary_depot.py
+      - development/preserve_weekly_catalogs.py
       - .github/workflows/documentary-test-build.yml
-  workflow_dispatch:
 permissions:
   contents: read
   actions: read
+concurrency:
+  group: documentary-depot-test-pages
+  cancel-in-progress: false
 jobs:
   build:
     runs-on: ubuntu-latest
-    timeout-minutes: 10
+    timeout-minutes: 35
+    permissions:
+      contents: write
+      actions: read
     steps:
       - uses: actions/checkout@v4
+        with:
+          ref: main
       - uses: actions/setup-python@v5
         with:
           python-version: '3.12'
-      - uses: actions/download-artifact@v4
+      - name: Detect durable master
+        id: master
+        run: |
+          if test -s data/documentary-master.json.gz; then
+            echo "bootstrap=false" >> "$GITHUB_OUTPUT"
+          else
+            echo "bootstrap=true" >> "$GITHUB_OUTPUT"
+          fi
+      - name: One-time migration of verified expanded seed
+        if: steps.master.outputs.bootstrap == 'true'
+        uses: actions/download-artifact@v4
         with:
           name: documentary-depot-expanded-review
           run-id: 52451005235
           github-token: ${{ secrets.GITHUB_TOKEN }}
           path: seed
-      - name: Resolve requested documentary series
+      - name: Preserve explicitly approved titles
         env:
           TMDB_API_KEY: ${{ secrets.TMDB_API_KEY }}
-        run: python development/seed_requested_titles.py --source seed/expanded/documentary-candidates.json.gz --out seeded/documentary-candidates.json.gz
-      - name: Rebuild refined rankings
-        run: python development/refine_documentaries.py --source seeded/documentary-candidates.json.gz --out refined
+        run: |
+          src=data/documentary-master.json.gz
+          if [ ! -s "$src" ]; then src=seed/expanded/documentary-candidates.json.gz; fi
+          python development/seed_requested_titles.py --source "$src" --out seeded/documentary-candidates.json.gz
+      - name: Incremental refresh and durable master
+        env:
+          TMDB_API_KEY: ${{ secrets.TMDB_API_KEY }}
+        run: python development/refresh_documentary_depot.py --source seeded/documentary-candidates.json.gz --state next-state/documentary-master.json.gz --audit next-state/last-refresh-audit.json --previous-audit data/last-refresh-audit.json
+      - name: Rebuild curated rankings
+        run: |
+          python development/refine_documentaries.py --source next-state/documentary-master.json.gz --out refined
+          args=""
+          if [ "${{ github.event_name }}" = schedule ]; then args="--scheduled"; fi
+          python development/preserve_weekly_catalogs.py --refined refined --previous data/weekly-catalogs.json --next next-state/weekly-catalogs.json $args
       - name: Build and verify TEST catalogs
         run: python development/build_documentary_test_addon.py --source refined --out site
+      - name: Persist validated state and rankings
+        run: |
+          mkdir -p data
+          cp next-state/documentary-master.json.gz next-state/last-refresh-audit.json next-state/weekly-catalogs.json data/
+          cp next-state/last-refresh-audit.json site/test/refresh-audit.json
+          git config user.name "github-actions[bot]"
+          git config user.email "41898282+github-actions[bot]@users.noreply.github.com"
+          git add data/
+          if ! git diff --cached --quiet; then
+            git commit -m "Refresh curated Documentary Depot master [skip ci]"
+            git push origin HEAD:main
+          fi
+      - name: Archive recoverable engine
+        run: |
+          mkdir -p backup
+          git archive --format=zip --output=backup/Documentary-Depot-Engine.zip HEAD
+          cp next-state/last-refresh-audit.json backup/refresh-audit.json
+      - uses: actions/upload-artifact@v4
+        with:
+          name: documentary-depot-engine-backup
+          path: backup/
+          if-no-files-found: error
+          retention-days: 30
       - uses: actions/upload-artifact@v4
         with:
           name: documentary-depot-test-site
