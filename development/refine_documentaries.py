@@ -86,6 +86,14 @@ def refine(x):
             scores[key]={"fit":fit,"evidence":evidence}
     if "nature-wildlife" in scores and "ancient-history" in scores and any(matches(t," ".join(kw)+overview+title) for t in ("dinosaur","dinosaurs","paleontology")) and not any(matches(t," ".join(kw)+title) for t in ("archaeology","archeology","ancient civilization")):
         scores.pop("ancient-history",None)
+    # A generic overview phrase is weaker than specific subject metadata.
+    for key,generic in {
+        "business-money":{"business","finance","corporation"},
+        "food-travel":{"travel","food"},
+        "adventure-survival":{"survival","exploration","expedition"},
+        "science-engineering":{"science","technology"},
+    }.items():
+        if key in scores and set(scores[key]["evidence"]) <= generic and scores[key]["fit"]<5:scores.pop(key,None)
     # Suppress incidental context and ambiguous keyword phrases.
     tags=" ".join(kw)
     if matches("pyramid scheme",tags):scores.pop("ancient-history",None)
@@ -98,6 +106,13 @@ def refine(x):
     for key in add:scores[key]={"fit":max(12,scores.get(key,{}).get("fit",0)),"evidence":["editorial review"]}
     # Explicit title-level corrections from the actual preview. Exact title only.
     corrections={
+        "ancient aliens":(["conspiracies-mysteries"],["ancient-history"]),
+        "the universe":(["space-universe","science-engineering"],["food-travel"]),
+        "life on our planet":(["nature-wildlife"],["disasters"]),
+        "searching for sugar man":(["music-entertainment","biography"],["business-money"]),
+        "jodorowsky s dune":(["music-entertainment"],["business-money"]),
+        "hearts of darkness a filmmaker s apocalypse":(["music-entertainment"],["business-money","disasters"]),
+        "never sleep again the elm street legacy":(["music-entertainment"],["business-money","paranormal"]),
         "blackfish":(["nature-wildlife","society-culture"],["mind-human-behavior"]),
         "seaspiracy":(["nature-wildlife","society-culture"],["disasters"]),
         "frozen planet":(["nature-wildlife"],["adventure-survival"]),
