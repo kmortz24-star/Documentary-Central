@@ -1,0 +1,47 @@
+name: Documentary Depot - targeted expansion
+on:
+  push:
+    branches: [depot-test]
+    paths:
+      - development/expand_documentaries.py
+      - .github/workflows/documentary-expansion.yml
+  workflow_dispatch:
+permissions:
+  contents: read
+  actions: read
+concurrency:
+  group: documentary-expansion
+  cancel-in-progress: false
+jobs:
+  expand:
+    runs-on: ubuntu-latest
+    timeout-minutes: 45
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-python@v5
+        with:
+          python-version: '3.12'
+      - uses: actions/download-artifact@v4
+        with:
+          name: documentary-depot-candidate-review
+          run-id: 52446066401
+          github-token: ${{ secrets.GITHUB_TOKEN }}
+          path: seed
+      - name: Validate revised layout
+        run: |
+          python -m py_compile development/expand_documentaries.py development/refine_documentaries.py
+          PYTHONPATH=development python -c 'from refine_documentaries import ROWS, PRIMARY; assert len(ROWS)==17 and len(PRIMARY)==11'
+      - name: Expand documentary candidate master
+        env:
+          TMDB_API_KEY: ${{ secrets.TMDB_API_KEY }}
+        run: python development/expand_documentaries.py --source seed/documentary-candidates.json.gz --out expanded
+      - name: Reclassify and verify discovery
+        run: python development/refine_documentaries.py --source expanded/documentary-candidates.json.gz --out refined
+      - uses: actions/upload-artifact@v4
+        with:
+          name: documentary-depot-expanded-review
+          path: |
+            expanded/
+            refined/
+          if-no-files-found: error
+          retention-days: 30
