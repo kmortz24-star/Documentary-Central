@@ -70,7 +70,9 @@ OVERRIDES={
 "tt4299972":(["cults-scams-crime","cold-cases"],["conspiracies-mysteries"]),
 "tt10810430":(["mind-human-behavior"],[]),
 }
+SCRIPTED_TRUE_STORY_CROSSOVERS={"tt4301160":("serial-killers","cults-scams-crime")}
 EDITORIAL_FIT={
+"tt4301160":["serial-killers","cults-scams-crime"],
 "tt10081386":["serial-killers","cults-scams-crime"],
 "tt1066032":["serial-killers","cults-scams-crime","mind-human-behavior"],
 "tt1692535":["serial-killers","cults-scams-crime"],
@@ -85,6 +87,9 @@ EDITORIAL_BOOST={
 }
 EXCLUDE={"tt13650480","tt6323306","tt45368240","tt0484855"}
 def refine(x):
+    if x["id"] in SCRIPTED_TRUE_STORY_CROSSOVERS:
+        x["editorial_kind"]="scripted true-story crossover"
+        return {k:{"fit":15,"evidence":["explicit editorial true-story crossover"]} for k in SCRIPTED_TRUE_STORY_CROSSOVERS[x["id"]]}
     kw=[normalize(k) for k in x.get("keywords",[])]
     title=normalize(x["title"]); overview=normalize(x.get("overview",""))
     scores={}
@@ -212,9 +217,16 @@ def main():
     data=[]
     for x in raw:
         kw={k.lower() for k in x.get("keywords",[])}
-        if x["id"] in EXCLUDE or kw.intersection({"stand-up comedy","clip show","softcore","pornography","docudrama","fictional documentary","mockumentary"}):continue
+        if x["id"] in EXCLUDE or (x["id"] not in SCRIPTED_TRUE_STORY_CROSSOVERS and kw.intersection({"stand-up comedy","clip show","softcore","pornography","docudrama","fictional documentary","mockumentary"})):continue
         x["subjects"]=refine(x);data.append(x)
     rows={k:sorted([x for x in data if k in x["subjects"] and visible(x,k)],key=lambda x:(-score(x,k),x["id"])) for k,_,_ in ROWS}
+    # Explicitly requested exceptional crossover gets a prominent, not necessarily first, position.
+    for key,cap in (("serial-killers",12),("cults-scams-crime",10)):
+        row=rows[key]
+        i=next((i for i,x in enumerate(row) if x["id"]=="tt4301160"),None)
+        assert i is not None,"Black Bird missing from "+key
+        if i>=cap:row.insert(cap-1,row.pop(i))
+        print("Black Bird",key,"rank",next(i+1 for i,x in enumerate(row) if x["id"]=="tt4301160"))
     ranked=sorted(data,key=lambda x:(-score(x),x["id"]))
     def preferred(x):return any(k in PRIMARY and visible(x,k) for k in x["subjects"])
     visible_ids={x["id"] for row in rows.values() for x in row}

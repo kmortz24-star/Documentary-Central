@@ -2,7 +2,7 @@
 import argparse,gzip,json
 from pathlib import Path
 from scan_documentaries import api,detail,normalize
-SEEDS={"tt10081386":"Very Scary People"}
+SEEDS={"tt10081386":"Very Scary People","tt4301160":"Black Bird"}
 def main():
     p=argparse.ArgumentParser();p.add_argument("--source",required=True);p.add_argument("--out",required=True);a=p.parse_args()
     with gzip.open(a.source,"rt",encoding="utf-8") as f:data=json.load(f)
