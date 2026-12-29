@@ -67,7 +67,18 @@ jobs:
           if [ "${{ github.event_name }}" = schedule ]; then args="--scheduled"; fi
           python development/preserve_weekly_catalogs.py --refined refined --previous data/weekly-catalogs.json --next next-state/weekly-catalogs.json $args
       - name: Build and verify TEST catalogs
-        run: python development/build_documentary_test_addon.py --source refined --out site
+        run: |
+          python development/build_documentary_test_addon.py --source refined --out site
+          python - <<'PY'
+          import gzip,json
+          from pathlib import Path
+          with gzip.open("refined/documentary-master-preview.json.gz","rt") as f: b={x["id"]:x for x in json.load(f)}
+          rows=json.loads(Path("refined/catalogs.json").read_text())
+          out=Path("data/category-review");out.mkdir(parents=True,exist_ok=True)
+          for k,ids in rows.items():
+              result=[{"id":i,"title":b[i]["title"],"date":b[i].get("date"),"rating":b[i].get("vote_average"),"votes":b[i].get("vote_count"),"type":b[i]["type"],"subjects":b[i]["subjects"]} for i in ids]
+              (out/(k+".json")).write_text(json.dumps(result,ensure_ascii=False,separators=(",",":")))
+          PY
       - name: Persist validated state and rankings
         run: |
           mkdir -p data

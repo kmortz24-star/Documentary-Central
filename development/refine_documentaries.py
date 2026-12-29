@@ -86,6 +86,19 @@ EDITORIAL_BOOST={
 "mind-human-behavior":{"tt1066032":.4,"tt4374302":.35},
 }
 EXCLUDE={"tt13650480","tt6323306","tt45368240","tt0484855"}
+# Second pass through actual weekly catalogs (including deeper ranks).
+QC_SUBJECTS=json.loads("{\"batman unmasked the psychology of the dark knight\":[[\"music-entertainment\"],[\"mind-human-behavior\",\"science-engineering\"]],\"american the bill hicks story\":[[\"music-entertainment\",\"biography\"],[\"conspiracies-mysteries\"]],\"whispers in the woods\":[[\"nature-wildlife\"],[\"mind-human-behavior\",\"disasters\"]],\"life on our planet\":[[\"nature-wildlife\"],[\"disasters\"]],\"into the inferno\":[[\"science-engineering\",\"disasters\"],[\"ancient-history\"]],\"tie xi qu west of the tracks\":[[\"society-culture\",\"business-money\"],[\"disasters\"]],\"the times of harvey milk\":[[\"modern-history-war\",\"biography\",\"society-culture\"],[\"business-money\"]],\"cold case files\":[[\"cold-cases\",\"cults-scams-crime\"],[\"science-engineering\",\"conspiracies-mysteries\"]],\"top secret ufo projects declassified\":[[\"conspiracies-mysteries\"],[\"cults-scams-crime\",\"science-engineering\",\"space-universe\"]],\"the age of disclosure\":[[\"conspiracies-mysteries\"],[\"science-engineering\",\"space-universe\"]],\"above majestic\":[[\"conspiracies-mysteries\"],[\"science-engineering\",\"space-universe\",\"ancient-history\"]],\"ancient extraterrestrials aliens and ufos before the dawn of time\":[[\"conspiracies-mysteries\"],[\"ancient-history\",\"science-engineering\",\"space-universe\"]],\"ren faire\":[[\"society-culture\",\"business-money\"],[\"ancient-history\"]],\"roman empire\":[[\"ancient-history\"],[\"modern-history-war\"]],\"the volcano rescue from whakaari\":[[\"disasters\"],[\"modern-history-war\"]],\"solar system\":[[\"space-universe\",\"science-engineering\"],[\"disasters\"]],\"the planets\":[[\"space-universe\",\"science-engineering\"],[\"disasters\"]],\"unknown cosmic time machine\":[[\"space-universe\",\"science-engineering\"],[\"disasters\"]],\"return to space\":[[\"space-universe\",\"science-engineering\"],[\"disasters\"]],\"mars inside spacex\":[[\"space-universe\",\"science-engineering\"],[\"disasters\"]],\"march of the penguins 2 the next step\":[[\"nature-wildlife\"],[\"disasters\"]],\"tiny creatures\":[[\"nature-wildlife\"],[\"disasters\"]],\"the living desert\":[[\"nature-wildlife\"],[\"disasters\"]],\"ai weiwei never sorry\":[[\"biography\",\"society-culture\"],[\"disasters\"]],\"freefall a reckoning for boeing\":[[\"disasters\",\"business-money\"],[\"food-travel\"]],\"musk\":[[\"biography\",\"business-money\"],[\"food-travel\",\"space-universe\"]],\"wandering stars\":[[\"music-entertainment\",\"biography\"],[\"cults-scams-crime\"]],\"an unreal dream the michael morton story\":[[\"cults-scams-crime\"],[\"serial-killers\"]],\"agatha christie lucy worsley on the mystery queen\":[[\"biography\",\"music-entertainment\"],[\"cold-cases\"]],\"drain the bermuda triangle\":[[\"conspiracies-mysteries\",\"science-engineering\"],[\"cold-cases\"]],\"secrets of the bermuda triangle\":[[\"conspiracies-mysteries\"],[\"cold-cases\"]],\"the business of drugs\":[[\"business-money\",\"cults-scams-crime\"],[\"science-engineering\"]],\"root of all evil\":[[\"society-culture\"],[\"science-engineering\"]],\"hail satan\":[[\"society-culture\"],[\"science-engineering\"]],\"bombshell the hedy lamarr story\":[[\"biography\",\"science-engineering\",\"music-entertainment\"],[\"mind-human-behavior\"]],\"fastball\":[[\"sports\",\"science-engineering\"],[\"mind-human-behavior\"]]}")
+QC_MUST_DENY=set(json.loads("[\"batman unmasked the psychology of the dark knight\",\"what we left behind looking back at star trek deep space nine\",\"ghost hunters international\",\"ghost adventures\",\"john candy i like me\",\"chivas the movie\",\"wandering stars\"]"))
+QC_MUST_ANCHORS=set(json.loads("[\"tt10810430\",\"tt6439562\",\"tt21062540\",\"tt21819228\",\"tt13651632\",\"tt1966604\",\"tt21059520\",\"tt4257858\",\"tt6792200\",\"tt12987894\",\"tt13150630\",\"tt1832668\",\"tt11790780\",\"tt14734548\",\"tt9098872\",\"tt11464826\",\"tt11668320\",\"tt0875695\"]"))
+def apply_subject_review(x,scores):
+    title=normalize(x["title"]).strip()
+    add,remove=QC_SUBJECTS.get(title,([],[]))
+    for k in remove:scores.pop(k,None)
+    for k in add:scores[k]={"fit":15,"evidence":["second editorial review"]}
+    if title=="ancient apocalypse" and "graham hancock" in normalize(x.get("overview","")):
+        scores.pop("ancient-history",None)
+        scores["conspiracies-mysteries"]={"fit":15,"evidence":["speculative history subject"]}
+    return scores
 def refine(x):
     if x["id"] in SCRIPTED_TRUE_STORY_CROSSOVERS:
         x["editorial_kind"]="scripted true-story crossover"
@@ -215,7 +228,7 @@ def refine(x):
                 current=scores[new]
                 scores[new]={"fit":max(current["fit"],former["fit"]),"evidence":sorted(set(current["evidence"]+former["evidence"]))}
             else:scores[new]=former
-    return scores
+    return apply_subject_review(x,scores)
 
 def score(x,key=None):
     # Established source score; subject evidence only a limited adjustment.
@@ -345,7 +358,50 @@ def main():
     recent=[(recent_score(x),x) for x in ranked]
     trending=[x for _,x in sorted([(v,x) for v,x in recent if v is not None],key=lambda a:(-a[0],a[1]["id"]))[:70]]
     shuffle=choose([x for x in eligible.values() if x.get("vote_count",0)>=5 and x.get("vote_average",0)>=6.5],200,.75,str(today),25)
-    must=choose([x for x in ranked if x["id"] in visible_ids and x.get("vote_count",0)>=30 and x.get("vote_average",0)>=7 and (not pop_culture(x) or crime_led(x) or preferred(x))],200,.85,str(today.isocalendar()[:2]),40)
+    # A diverse protected tier: no fixed positions; avoid nature/space crowding.
+    must_pool=[x for x in ranked if x["id"] in visible_ids and normalize(x["title"]).strip() not in QC_MUST_DENY and x.get("vote_count",0)>=30 and x.get("vote_average",0)>=7 and (not pop_culture(x) or crime_led(x) or preferred(x))]
+    rng=random.Random("documentary-must-balanced-v2:"+str(today.isocalendar()[:2]))
+    byid={x["id"]:x for x in must_pool}
+    primary_pool=[x for x in must_pool if preferred(x)]
+    secondary_pool=[x for x in must_pool if not preferred(x)]
+    primary_subjects=[k for k,_,_ in ROWS if k in PRIMARY]
+    def group(x):
+        matches=[k for k in primary_subjects if k in x["subjects"] and visible(x,k)]
+        return max(matches,key=lambda k:(x["subjects"][k]["fit"],-primary_subjects.index(k))) if matches else None
+    buckets={k:[x for x in primary_pool if group(x)==k] for k in primary_subjects}
+    protected=[x for x in primary_pool if x["id"] in QC_MUST_ANCHORS]
+    selected={x["id"] for x in protected}
+    while len(protected)<40:
+        changed=False
+        for k in primary_subjects:
+            pick=next((x for x in buckets[k] if x["id"] not in selected),None)
+            if pick and len(protected)<40:
+                protected.append(pick);selected.add(pick["id"]);changed=True
+        if not changed:break
+    assert len(protected)==40
+    rotating=[]
+    candidates={k:[x for x in buckets[k][:60] if x["id"] not in selected] for k in primary_subjects}
+    for v in candidates.values():rng.shuffle(v)
+    while len(rotating)<20:
+        changed=False
+        order=list(primary_subjects);rng.shuffle(order)
+        for k in order:
+            if candidates[k] and len(rotating)<20:
+                x=candidates[k].pop();rotating.append(x);selected.add(x["id"]);changed=True
+        if not changed:break
+    assert len(rotating)==20
+    top=protected+rotating;rng.shuffle(top)
+    remaining=[x for x in primary_pool if x["id"] not in selected]
+    # 170 substantive entries, 30 other strong documentary subjects.
+    tail=rng.sample(remaining[:min(len(remaining),330)],110)
+    secondary=secondary_pool[:90]
+    # Protect standout sports and business films among the secondary selections.
+    secondary_picks=[x for x in secondary if x["id"] in {"tt8420184","tt1016268","tt12588416"}]
+    other=[x for x in secondary if x not in secondary_picks]
+    secondary_picks+=rng.sample(other,30-len(secondary_picks))
+    tail+=secondary_picks;rng.shuffle(tail)
+    must=top+tail
+    assert len(must)==200 and {x["id"] for x in protected}<={x["id"] for x in must[:60]}
     movie_pool=[x for x in ranked if x["type"]=="movie" and x.get("poster") and x.get("vote_count",0)>=20 and x.get("vote_average",0)>=6.5]
     movies=sorted(movie_pool,key=lambda x:(-movie_rank(x)[0],-movie_rank(x)[1],x["id"]))[:300]
     assert not any(pop_culture(x) and not crime_led(x) and not any(k in PRIMARY and visible(x,k) for k in x["subjects"]) for x in movies[:100])
@@ -369,5 +425,6 @@ def main():
     print("Subject visibility audit:",json.dumps({k:{"visible":len(row),"candidate":sum(k in x["subjects"] for x in data),"under_3_votes":sum(x.get("vote_count",0)<3 for x in row)} for k,row in rows.items()}))
     print("new-trending:", " | ".join(x["title"] for x in trending[:15]))
     for k,row in rows.items():print(k,":"," | ".join(x["title"] for x in row[:15]))
+    print("Must Watch protected subject balance:",json.dumps({k:sum(group(x)==k for x in protected) for k in primary_subjects}))
     print("Must Watch rotating first 15:", " | ".join(x["title"] for x in must[:15]))
 if __name__=="__main__":main()
