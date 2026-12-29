@@ -187,12 +187,19 @@ def pop_culture(x):
     music="music-entertainment" in x["subjects"]
     return music or any(matches(t,k) for t in strong for k in tags) or any(matches(t,title) for t in title_markers)
 
+def crime_led(x):
+    if not any(k in x["subjects"] and visible(x,k) for k in ("serial-killers","cold-cases","cults-scams-crime")):return False
+    tags=[normalize(k) for k in x.get("keywords",[])]
+    title=normalize(x["title"]); overview=normalize(x.get("overview",""))
+    terms=("true crime","murder","homicide","criminal investigation","sexual abuse","sexual assault","fraud","criminal trial","criminal case","human trafficking","serial killer","wrongful conviction","organized crime","crime documentary","criminal justice","rape","criminal charges","criminal prosecution","kidnapping")
+    return any(matches(t,title) or any(matches(t,k) for k in tags) for t in terms) or sum(matches(t,overview) for t in terms)>=2
+
 def movie_rank(x):
     substantive=any(k in PRIMARY and visible(x,k) for k in x["subjects"])
     topic=any(k in {"society-culture","business-money"} and visible(x,k) for k in x["subjects"])
-    # A pop culture tie-in never outranks a strong non-entertainment documentary.
-    # Allow truly substantive celebrity-related films to survive lower in the row.
-    if pop_culture(x):tier=0 if not substantive else 1
+    # Celebrity is incidental when the actual subject is a substantive crime investigation.
+    if crime_led(x):tier=4
+    elif pop_culture(x):tier=0 if not substantive else 1
     elif substantive:tier=4
     elif topic:tier=3
     elif "biography" in x["subjects"] or "sports" in x["subjects"]:tier=1
@@ -250,12 +257,13 @@ def main():
     must=choose([x for x in ranked if x["id"] in visible_ids and x.get("vote_count",0)>=30 and x.get("vote_average",0)>=7],200,.85,str(today.isocalendar()[:2]),25)
     movie_pool=[x for x in ranked if x["type"]=="movie" and x.get("poster") and x.get("vote_count",0)>=20 and x.get("vote_average",0)>=6.5]
     movies=sorted(movie_pool,key=lambda x:(-movie_rank(x)[0],-movie_rank(x)[1],x["id"]))[:300]
-    assert not any(pop_culture(x) and not any(k in PRIMARY and visible(x,k) for k in x["subjects"]) for x in movies[:100])
+    assert not any(pop_culture(x) and not crime_led(x) and not any(k in PRIMARY and visible(x,k) for k in x["subjects"]) for x in movies[:100])
     for key in ("serial-killers","cults-scams-crime"):
         assert any(x["id"]=="tt10081386" for x in rows[key]), "Requested title missing from "+key
     print("Documentary Movies first 25:", " | ".join(x["title"] for x in movies[:25]))
     print("Very Scary People ranks:", {key:next(i+1 for i,x in enumerate(rows[key]) if x["id"]=="tt10081386") for key in ("serial-killers","cults-scams-crime")})
-    print("Movie row pop-culture count:",sum(pop_culture(x) for x in movies))
+    print("Movie row entertainment-only count:",sum(pop_culture(x) and not crime_led(x) for x in movies))
+    print("Movie row crime-led celebrity exceptions:",[x["title"] for x in movies if pop_culture(x) and crime_led(x)])
     out=Path(a.out);out.mkdir(parents=True,exist_ok=True)
     with gzip.open(out/"documentary-master-preview.json.gz","wt",encoding="utf-8") as f:json.dump(data,f,ensure_ascii=False)
     preview={k:[{"title":x["title"],"id":x["id"],"score":x["score"],"subjects":x["subjects"]} for x in row[:50]] for k,row in rows.items()}
