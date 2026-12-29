@@ -1,9 +1,13 @@
 """Conservative subject refinement and discovery preview."""
 import argparse, datetime as dt, gzip, json, random, re, math
 from pathlib import Path
-from scan_documentaries import ROWS, PRIMARY, normalize, matches
+from scan_documentaries import ROWS as ORIGINAL_ROWS, normalize, matches
 
 # More specific evidence gates; do not allow a single incidental generic tag.
+MERGE={"paranormal":"conspiracies-mysteries","health-medicine":"mind-human-behavior","adventure-survival":"disasters"}
+NAMES={"conspiracies-mysteries":"Mysteries, Conspiracies & Paranormal","mind-human-behavior":"Mind, Body & Medicine","disasters":"Disasters, Adventure & Survival"}
+ROWS=[(k,NAMES.get(k,n),terms) for k,n,terms in ORIGINAL_ROWS if k not in MERGE]
+PRIMARY={k for k,_,_ in ROWS[:11]}
 GATES={
 "serial-killers":"serial killer|serial murder|serial killings|serial murderer|serial killing",
 "cold-cases":"cold case|unsolved case|unsolved murder|unsolved mystery|missing person|missing child|missing woman|missing man|disappearance|missing people",
@@ -32,6 +36,15 @@ GATES["ancient-history"]+="|ancient civilization|egyptology|archaeological excav
 GATES["disasters"]+="|air crash|aircraft crash|rescue operation|catastrophic event|disaster recovery|maritime disaster|environmental disaster"
 GATES["cults-scams-crime"]+="|pyramid scheme|financial crime|criminal documentary"
 GATES["business-money"]+="|pyramid scheme|hedge fund|financial markets|corporate scandal"
+GATES["mind-human-behavior"]+="|human brain|cognitive psychology|human nature|behavioral science|human intelligence"
+GATES["health-medicine"]+="|human body|human anatomy|human physiology|medical discoveries|human biology|medicine documentary"
+GATES["serial-killers"]+="|serial killings|serial killers|serial murderers"
+GATES["cold-cases"]+="|missing persons|missing children|unsolved crimes|cold cases|missing persons case"
+GATES["ancient-history"]+="|ancient cultures|ancient civilizations|archaeologist|archaeologists|ancient ruins|ancient monument"
+GATES["science-engineering"]+="|science|scientific innovation|engineering marvel|engineering marvels|technology|engineering project"
+GATES["food-travel"]+="|travel|food culture|food history|food science"
+GATES["business-money"]+="|business|economic policy|corporate crime|financial scandal"
+GATES["adventure-survival"]+="|survival|exploration|expedition|mountaineer"
 OVERRIDES={
 "tt0069090":(["music-entertainment"],["ancient-history"]),
 "tt3762912":(["business-money","cults-scams-crime"],["ancient-history","health-medicine"]),
@@ -67,7 +80,10 @@ def refine(x):
         for term in terms.split("|"):
             points=(5 if any(matches(term,k) for k in kw) else 0)+(4 if matches(term,title) else 0)+(2 if matches(term,overview) else 0)
             if points: fit+=points;evidence.append(term)
-        if fit>=4: scores[key]={"fit":fit,"evidence":evidence}
+        # Permit a clear single subject phrase in the title/keywords or repeated
+        # overview evidence. Generic one-word synopsis mentions still do not qualify.
+        if fit>=4 or (fit>=2 and any(len(t.split())>=2 for t in evidence) and key not in {"biography","sports","music-entertainment"}):
+            scores[key]={"fit":fit,"evidence":evidence}
     if "nature-wildlife" in scores and "ancient-history" in scores and any(matches(t," ".join(kw)+overview+title) for t in ("dinosaur","dinosaurs","paleontology")) and not any(matches(t," ".join(kw)+title) for t in ("archaeology","archeology","ancient civilization")):
         scores.pop("ancient-history",None)
     # Suppress incidental context and ambiguous keyword phrases.
@@ -96,6 +112,13 @@ def refine(x):
     add,remove=corrections.get(title.strip(),([],[]))
     for key in remove:scores.pop(key,None)
     for key in add:scores[key]={"fit":15,"evidence":["editorial review"]}
+    for old,new in MERGE.items():
+        if old in scores:
+            former=scores.pop(old)
+            if new in scores:
+                current=scores[new]
+                scores[new]={"fit":max(current["fit"],former["fit"]),"evidence":sorted(set(current["evidence"]+former["evidence"]))}
+            else:scores[new]=former
     return scores
 
 def score(x,key=None):
