@@ -1,0 +1,103 @@
+"""Conservative subject refinement and discovery preview."""
+import argparse, datetime as dt, gzip, json, random, re, math
+from pathlib import Path
+from scan_documentaries import ROWS, PRIMARY, normalize, matches
+
+# More specific evidence gates; do not allow a single incidental generic tag.
+GATES={
+"serial-killers":"serial killer|serial murder|serial killings|serial murderer|serial killing",
+"cold-cases":"cold case|unsolved case|unsolved murder|unsolved mystery|missing person|missing child|missing woman|missing man|disappearance|missing people",
+"cults-scams-crime":"true crime|crime documentary|criminal investigation|murder investigation|serial killer|cult|fraud|scam|heist|con artist|wrongful conviction|organized crime|drug cartel|criminal justice|crime investigation|homicide|criminal case|murder case",
+"conspiracies-mysteries":"conspiracy theory|conspiracy theories|government cover up|government secrets|secret society|unexplained phenomenon|unsolved mystery|ufo|uap|historical mystery|historical mysteries|cover up",
+"paranormal":"paranormal|haunted house|haunting|ghost hunting|ghost hunter|ghost story|ghost stories|supernatural phenomenon|cryptid|ufology|ufo|uap|alien encounter|bigfoot|poltergeist",
+"mind-human-behavior":"psychology|human behavior|human behaviour|neuroscience|cognition|consciousness|social experiment|human mind|mental health documentary|brain documentary|psychological documentary|psychology documentary|anxiety disorders|brain works|psychological experiment|psychiatry",
+"science-engineering":"science documentary|science and technology|engineering|invention|physics|chemistry|mathematics|robotics|artificial intelligence|computer science|manufacturing|scientific discovery|scientific research|science education|scientist|science experiment|technology documentary|how it s made",
+"space-universe":"astronomy|space exploration|outer space|solar system|astronaut|nasa|cosmos|black hole|spacecraft|galaxy|planetary science|astrophysics|space travel|space documentary|space mission|space program|cosmic",
+"nature-wildlife":"wildlife documentary|nature documentary|animal documentary|natural history|wildlife|marine life|ecosystem|biodiversity|conservation|animal behavior|paleontology|dinosaur|dinosaurs|ocean life|animal kingdom|sea animals|nature series",
+"ancient-history":"ancient history|archaeology|archeology|ancient egypt|ancient rome|ancient greece|ancient civilization|ancient world|pyramid|medieval|historical artifact|ancient civilization|ancient history documentary|ancient ruins|roman empire|ancient civilizations|ancient mysteries",
+"modern-history-war":"world war|military history|holocaust|cold war|vietnam war|historical event|modern history|historical archive|history documentary|war documentary|civil war|war history|historical documentary|civil rights movement|historical footage",
+"disasters":"earthquake|tsunami|volcanic eruption|hurricane|plane crash|aviation accident|shipwreck|nuclear accident|industrial accident|wildfire|natural disaster|disaster documentary|disaster investigation|aviation disaster|flood disaster|catastrophic accident|volcanic disaster",
+"biography":"biography|biographical documentary|biographic documentary|life story|autobiography|memoir|biographical|portrait of",
+"adventure-survival":"mountaineering|mountain climbing|rock climbing|survival story|survival documentary|polar expedition|trekking|extreme sports|adventure documentary|expedition documentary|arctic expedition|antarctic expedition|outdoor adventure|mountain expedition|solo expedition|exploration documentary",
+"society-culture":"social issues|social inequality|social documentary|social cultural documentary|social and cultural documentary|cultural documentary|human rights|immigration|poverty|subculture|racial discrimination|racism|social commentary|cultural identity|political documentary|social justice|social movement",
+"health-medicine":"medical documentary|medicine|medical science|disease|surgery|public health|pandemic|epidemic|nutrition|cancer|healthcare|medical research|medical investigation|medical condition|medical treatment",
+"sports":"sports documentary|sports team|athlete|football|basketball|baseball|soccer|boxing|olympics|tennis|motor racing|wrestling|cycling|sports",
+"music-entertainment":"music documentary|musician|music concert|concert film|rock band|hip hop|filmmaking|film industry|performing arts|entertainment industry|actor|singer|behind the scenes|music",
+"food-travel":"food documentary|cooking|culinary|chef|restaurant|tourism|gastronomy|cuisine|road trip|travel documentary|travel show|travel series|travelogue",
+"business-money":"financial crisis|stock market|financial fraud|economics|entrepreneur|corporation|capitalism|banking|wall street|economic history|business documentary|finance|corporate fraud|economic documentary|financial documentary"
+}
+OVERRIDES={
+"tt35237771":(["nature-wildlife"],["paranormal"]),
+"tt0081846":(["science-engineering","space-universe"],["modern-history-war","adventure-survival","food-travel"]),
+"tt6769208":(["nature-wildlife"],["science-engineering","adventure-survival"]),
+"tt10324164":(["nature-wildlife"],["ancient-history"]),
+"tt5895028":(["society-culture","modern-history-war"],["conspiracies-mysteries","cults-scams-crime"]),
+"tt3674140":(["biography","society-culture"],["cults-scams-crime","disasters","nature-wildlife"]),
+"tt0085809":(["society-culture"],["disasters","science-engineering","nature-wildlife"]),
+"tt12987894":(["cults-scams-crime"],["cold-cases"]),
+"tt4299972":(["cults-scams-crime","cold-cases"],["conspiracies-mysteries"]),
+"tt10810430":(["mind-human-behavior"],[]),
+}
+EXCLUDE={"tt13650480","tt6323306","tt45368240","tt0484855"}
+def refine(x):
+    kw=[normalize(k) for k in x.get("keywords",[])]
+    title=normalize(x["title"]); overview=normalize(x.get("overview",""))
+    scores={}
+    for key,terms in GATES.items():
+        fit=0; evidence=[]
+        for term in terms.split("|"):
+            points=(5 if any(matches(term,k) for k in kw) else 0)+(4 if matches(term,title) else 0)+(2 if matches(term,overview) else 0)
+            if points: fit+=points;evidence.append(term)
+        if fit>=4: scores[key]={"fit":fit,"evidence":evidence}
+    if "nature-wildlife" in scores and "ancient-history" in scores and any(matches(t," ".join(kw)+overview+title) for t in ("dinosaur","dinosaurs","paleontology")) and not any(matches(t," ".join(kw)+title) for t in ("archaeology","archeology","ancient civilization")):
+        scores.pop("ancient-history",None)
+    add,remove=OVERRIDES.get(x["id"],([],[]))
+    for key in remove:scores.pop(key,None)
+    for key in add:scores[key]={"fit":max(12,scores.get(key,{}).get("fit",0)),"evidence":["editorial review"]}
+    return scores
+
+def score(x,key=None):
+    # Established source score; subject evidence only a limited adjustment.
+    return x["score"]+(min(0.36,x["subjects"][key]["fit"]*.025) if key else 0)
+
+def main():
+    p=argparse.ArgumentParser();p.add_argument("--source",required=True);p.add_argument("--out",default="refined");a=p.parse_args()
+    with gzip.open(a.source,"rt",encoding="utf-8") as f:raw=json.load(f)
+    data=[]
+    for x in raw:
+        kw={k.lower() for k in x.get("keywords",[])}
+        if x["id"] in EXCLUDE or kw.intersection({"stand-up comedy","clip show","softcore","pornography","docudrama","fictional documentary","mockumentary"}):continue
+        x["subjects"]=refine(x);data.append(x)
+    rows={k:sorted([x for x in data if k in x["subjects"]],key=lambda x:(-score(x,k),x["id"])) for k,_,_ in ROWS}
+    ranked=sorted(data,key=lambda x:(-score(x),x["id"]))
+    def preferred(x):return bool(PRIMARY.intersection(x["subjects"]))
+    eligible={x["id"]:x for row in rows.values() for x in row[:max(1,math.ceil(len(row)*.2))]}
+    def choose(pool,n,fraction,seed,protect):
+        r=random.Random(seed)
+        p=[x for x in pool if preferred(x)];s=[x for x in pool if not preferred(x) and x["subjects"]]
+        p=sorted(p,key=lambda x:(-score(x),x["id"]));s=sorted(s,key=lambda x:(-score(x),x["id"]))
+        def rotate(arr,size):
+            head=arr[:min(protect,size)]
+            tail=arr[len(head):]
+            # Favor stronger entries with bounded candidate pool.
+            return head+r.sample(tail[:max(0,(size-len(head))*3)],min(size-len(head),len(tail)))
+        result=rotate(p,round(n*fraction))+rotate(s,n-round(n*fraction))
+        ids={x["id"] for x in result}
+        result.extend(x for x in sorted(p+s,key=lambda x:-score(x)) if x["id"] not in ids and len(result)<n)
+        r.shuffle(result)
+        return result
+    today=dt.date.today()
+    shuffle=choose(list(eligible.values()),200,.75,str(today),25)
+    must=choose([x for x in ranked if x.get("vote_count",0)>=30 and x.get("vote_average",0)>=7],200,.85,str(today.isocalendar()[:2]),25)
+    movies=[x for x in ranked if x["type"]=="movie"][:300]
+    out=Path(a.out);out.mkdir(parents=True,exist_ok=True)
+    with gzip.open(out/"documentary-master-preview.json.gz","wt",encoding="utf-8") as f:json.dump(data,f,ensure_ascii=False)
+    preview={k:[{"title":x["title"],"id":x["id"],"score":x["score"],"subjects":x["subjects"]} for x in row[:50]] for k,row in rows.items()}
+    for k,row in (("must-watch",must),("daily-shuffle",shuffle),("documentary-movies",movies)):preview[k]=[{"title":x["title"],"id":x["id"],"score":x["score"],"subjects":x["subjects"]} for x in row]
+    (out/"review.json").write_text(json.dumps(preview,indent=2,ensure_ascii=False))
+    assert all(len({x["id"] for x in row})==len(row) for row in [*rows.values(),must,shuffle,movies])
+    audit={"master":len(data),"unclassified":sum(not x["subjects"] for x in data),"counts":{k:len(v) for k,v in rows.items()},"must_watch":{"count":len(must),"primary":sum(map(preferred,must))},"daily_shuffle":{"count":len(shuffle),"primary":sum(map(preferred,shuffle))}}
+    (out/"audit.json").write_text(json.dumps(audit,indent=2))
+    print(json.dumps(audit,indent=2))
+    for k,row in rows.items():print(k,":"," | ".join(x["title"] for x in row[:8]))
+if __name__=="__main__":main()
