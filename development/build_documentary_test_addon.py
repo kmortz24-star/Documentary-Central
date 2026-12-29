@@ -1,7 +1,7 @@
 """Build and validate Documentary Depot TEST (catalog-only)."""
 import argparse, gzip, json, re, shutil
 from pathlib import Path
-from refine_documentaries import ROWS, PRIMARY
+from refine_documentaries import ROWS, PRIMARY, visible
 
 LAYOUT=[("new-trending","New & Trending"),("daily-shuffle","Daily Shuffle"),("must-watch","Must Watch"),("documentary-movies","Documentary Movies")]+[(k,n) for k,n,_ in ROWS]
 POSTER="https://btttr.cc/poster-a/imdb/poster-default/{id}.jpg?tag=none&rs=IM"
@@ -18,7 +18,7 @@ def build(source,out):
     catalogs=json.loads((source/"catalogs.json").read_text())
     assert list(catalogs)==[k for k,_ in LAYOUT]
     root=out/"test"
-    manifest={"id":"com.kevin.documentarydepot.test","version":"0.2.0","name":"Documentary Depot TEST","description":"Curated documentary catalogs (test only). No streaming links. This product uses the TMDB API but is not endorsed or certified by TMDB.","resources":["catalog"],"types":["movie","series","all"],"idPrefixes":["tt"],"catalogs":[]}
+    manifest={"id":"com.kevin.documentarydepot.test","version":"0.3.0","name":"Documentary Depot TEST","description":"Curated documentary catalogs (test only). No streaming links. This product uses the TMDB API but is not endorsed or certified by TMDB.","resources":["catalog"],"types":["movie","series","all"],"idPrefixes":["tt"],"catalogs":[]}
     # Match existing mixed-type BingeCat catalogs; each item retains its actual type.
     # If the Nuvio client fails to display mixed catalogs, revise after client test.
     artwork=Path("ChatGPT Image Sep 8, 2026, 07_35_58 PM.png")
@@ -47,7 +47,7 @@ def build(source,out):
         for skip in range(PAGE,len(metas),PAGE):
             actual+=json.loads((base/slug/("skip="+str(skip)+".json")).read_text())["metas"]
         assert actual==metas
-        audit[name]={"count":len(metas),"movies":sum(m["type"]=="movie" for m in metas),"series":sum(m["type"]=="series" for m in metas),"primary":sum(bool(PRIMARY.intersection(byid[m["id"]]["subjects"])) for m in metas),"first_five":[m["name"] for m in metas[:5]]}
+        audit[name]={"count":len(metas),"movies":sum(m["type"]=="movie" for m in metas),"series":sum(m["type"]=="series" for m in metas),"primary":sum(any(k in PRIMARY and visible(byid[m["id"]],k) for k in byid[m["id"]]["subjects"]) for m in metas),"first_five":[m["name"] for m in metas[:5]]}
     assert len(manifest["catalogs"])==21
     assert audit["Daily Shuffle"]["count"]==audit["Must Watch"]["count"]==200
     assert audit["Must Watch"]["primary"]>=160 and audit["Daily Shuffle"]["primary"]>=140

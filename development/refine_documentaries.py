@@ -140,6 +140,18 @@ def score(x,key=None):
     # Established source score; subject evidence only a limited adjustment.
     return x["score"]+(min(0.36,x["subjects"][key]["fit"]*.025) if key else 0)
 
+def visible(x,key):
+    # Preserve all candidates in the master; visible rows require evidence of
+    # both documentary subject fit and audience quality. Low vote count is
+    # uncertainty, not proof of poor quality.
+    f=x["subjects"][key]["fit"]
+    n=x.get("vote_count",0);v=x.get("vote_average",0);p=x.get("popularity",0)
+    if not x.get("poster") or not x.get("overview") or f<4:return False
+    if n>=10:return v>=6.0
+    if n>=3:return v>=6.5 and (f>=5 or n>=5)
+    if n>=1:return v>=7 and f>=5 and (p>=.6 or f>=8)
+    return f>=8 and p>=1.2
+
 def main():
     p=argparse.ArgumentParser();p.add_argument("--source",required=True);p.add_argument("--out",default="refined");a=p.parse_args()
     with gzip.open(a.source,"rt",encoding="utf-8") as f:raw=json.load(f)
@@ -148,13 +160,14 @@ def main():
         kw={k.lower() for k in x.get("keywords",[])}
         if x["id"] in EXCLUDE or kw.intersection({"stand-up comedy","clip show","softcore","pornography","docudrama","fictional documentary","mockumentary"}):continue
         x["subjects"]=refine(x);data.append(x)
-    rows={k:sorted([x for x in data if k in x["subjects"]],key=lambda x:(-score(x,k),x["id"])) for k,_,_ in ROWS}
+    rows={k:sorted([x for x in data if k in x["subjects"] and visible(x,k)],key=lambda x:(-score(x,k),x["id"])) for k,_,_ in ROWS}
     ranked=sorted(data,key=lambda x:(-score(x),x["id"]))
-    def preferred(x):return bool(PRIMARY.intersection(x["subjects"]))
+    def preferred(x):return any(k in PRIMARY and visible(x,k) for k in x["subjects"])
+    visible_ids={x["id"] for row in rows.values() for x in row}
     eligible={x["id"]:x for row in rows.values() for x in row[:max(1,math.ceil(len(row)*.2))]}
     def choose(pool,n,fraction,seed,protect):
         r=random.Random(seed)
-        p=[x for x in pool if preferred(x)];s=[x for x in pool if not preferred(x) and x["subjects"]]
+        p=[x for x in pool if preferred(x)];s=[x for x in pool if not preferred(x) and x["id"] in visible_ids]
         p=sorted(p,key=lambda x:(-score(x),x["id"]));s=sorted(s,key=lambda x:(-score(x),x["id"]))
         def rotate(arr,size):
             head=arr[:min(protect,size)]
@@ -176,15 +189,19 @@ def main():
             dates.append(parse(x.get("last_air_date")))
         past=[(today-v).days for v in dates if v and v<=today]
         age=min(past,default=9999)
-        if age>84:return None
+        if age>84 or not x.get("poster") or not x.get("overview"):return None
+        if x.get("vote_count",0)>=5 and x.get("vote_average",0)<6:return None
+        if x.get("vote_count",0)<3 and x.get("popularity",0)<.8:return None
         # Distinguish a new release/returning series from an upcoming title.
         freshness=4 if age<=14 else 2.7 if age<=28 else 1.2 if age<=56 else .15
+        # English-first, with non-English originals allowed when they have strong evidence.
+        if x.get("language") not in ("en",None):freshness-=.65
         return freshness+score(x)*.6+min(2,math.log10(x.get("popularity",0)+1))*.55+(.35 if preferred(x) else 0)
     recent=[(recent_score(x),x) for x in ranked]
     trending=[x for _,x in sorted([(v,x) for v,x in recent if v is not None],key=lambda a:(-a[0],a[1]["id"]))[:70]]
-    shuffle=choose(list(eligible.values()),200,.75,str(today),25)
-    must=choose([x for x in ranked if x.get("vote_count",0)>=30 and x.get("vote_average",0)>=7],200,.85,str(today.isocalendar()[:2]),25)
-    movies=[x for x in ranked if x["type"]=="movie"][:300]
+    shuffle=choose([x for x in eligible.values() if x.get("vote_count",0)>=5 and x.get("vote_average",0)>=6.5],200,.75,str(today),25)
+    must=choose([x for x in ranked if x["id"] in visible_ids and x.get("vote_count",0)>=30 and x.get("vote_average",0)>=7],200,.85,str(today.isocalendar()[:2]),25)
+    movies=[x for x in ranked if x["type"]=="movie" and x.get("poster") and x.get("vote_count",0)>=20 and x.get("vote_average",0)>=6.5][:300]
     out=Path(a.out);out.mkdir(parents=True,exist_ok=True)
     with gzip.open(out/"documentary-master-preview.json.gz","wt",encoding="utf-8") as f:json.dump(data,f,ensure_ascii=False)
     preview={k:[{"title":x["title"],"id":x["id"],"score":x["score"],"subjects":x["subjects"]} for x in row[:50]] for k,row in rows.items()}
@@ -193,9 +210,10 @@ def main():
     (out/"catalogs.json").write_text(json.dumps({key:[x["id"] for x in row] for key,row in ordered},ensure_ascii=False))
     (out/"review.json").write_text(json.dumps(preview,indent=2,ensure_ascii=False))
     assert all(len({x["id"] for x in row})==len(row) for row in [*rows.values(),must,shuffle,movies,trending])
-    audit={"master":len(data),"new_trending":len(trending),"unclassified":sum(not x["subjects"] for x in data),"counts":{k:len(v) for k,v in rows.items()},"must_watch":{"count":len(must),"primary":sum(map(preferred,must))},"daily_shuffle":{"count":len(shuffle),"primary":sum(map(preferred,shuffle))}}
+    audit={"master":len(data),"unique_subject_visible":len(visible_ids),"new_trending":len(trending),"unclassified":sum(not x["subjects"] for x in data),"counts":{k:len(v) for k,v in rows.items()},"must_watch":{"count":len(must),"primary":sum(map(preferred,must))},"daily_shuffle":{"count":len(shuffle),"primary":sum(map(preferred,shuffle))}}
     (out/"audit.json").write_text(json.dumps(audit,indent=2))
     print(json.dumps(audit,indent=2))
+    print("Subject visibility audit:",json.dumps({k:{"visible":len(row),"candidate":sum(k in x["subjects"] for x in data),"under_3_votes":sum(x.get("vote_count",0)<3 for x in row)} for k,row in rows.items()}))
     print("new-trending:", " | ".join(x["title"] for x in trending[:15]))
     for k,row in rows.items():print(k,":"," | ".join(x["title"] for x in row[:8]))
 if __name__=="__main__":main()
