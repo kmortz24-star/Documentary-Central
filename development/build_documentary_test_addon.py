@@ -1,7 +1,7 @@
 """Build and validate Documentary Depot TEST (catalog-only)."""
 import argparse, gzip, json, re, shutil
 from pathlib import Path
-from scan_documentaries import ROWS, PRIMARY
+from refine_documentaries import ROWS, PRIMARY
 
 LAYOUT=[("new-trending","New & Trending"),("daily-shuffle","Daily Shuffle"),("must-watch","Must Watch"),("documentary-movies","Documentary Movies")]+[(k,n) for k,n,_ in ROWS]
 POSTER="https://btttr.cc/poster-a/imdb/poster-default/{id}.jpg?tag=none&rs=IM"
@@ -18,7 +18,7 @@ def build(source,out):
     catalogs=json.loads((source/"catalogs.json").read_text())
     assert list(catalogs)==[k for k,_ in LAYOUT]
     root=out/"test"
-    manifest={"id":"com.kevin.documentarydepot.test","version":"0.1.0","name":"Documentary Depot TEST","description":"Curated documentary catalogs (test only). No streaming links. This product uses the TMDB API but is not endorsed or certified by TMDB.","resources":["catalog"],"types":["movie","series","all"],"idPrefixes":["tt"],"catalogs":[]}
+    manifest={"id":"com.kevin.documentarydepot.test","version":"0.2.0","name":"Documentary Depot TEST","description":"Curated documentary catalogs (test only). No streaming links. This product uses the TMDB API but is not endorsed or certified by TMDB.","resources":["catalog"],"types":["movie","series","all"],"idPrefixes":["tt"],"catalogs":[]}
     # Match existing mixed-type BingeCat catalogs; each item retains its actual type.
     # If the Nuvio client fails to display mixed catalogs, revise after client test.
     artwork=Path("ChatGPT Image Sep 8, 2026, 07_35_58 PM.png")
@@ -48,8 +48,9 @@ def build(source,out):
             actual+=json.loads((base/slug/("skip="+str(skip)+".json")).read_text())["metas"]
         assert actual==metas
         audit[name]={"count":len(metas),"movies":sum(m["type"]=="movie" for m in metas),"series":sum(m["type"]=="series" for m in metas),"primary":sum(bool(PRIMARY.intersection(byid[m["id"]]["subjects"])) for m in metas),"first_five":[m["name"] for m in metas[:5]]}
-    assert len(manifest["catalogs"])==24
+    assert len(manifest["catalogs"])==21
     assert audit["Daily Shuffle"]["count"]==audit["Must Watch"]["count"]==200
+    assert audit["Must Watch"]["primary"]>=160 and audit["Daily Shuffle"]["primary"]>=140
     assert audit["New & Trending"]["count"]<=70
     assert audit["Documentary Movies"]["series"]==0
     write(root/"manifest.json",manifest)
@@ -58,7 +59,7 @@ def build(source,out):
     (out/".nojekyll").touch()
     (out/"index.html").write_text('<!doctype html><meta charset="utf-8"><title>Documentary Depot TEST</title><h1>Documentary Depot TEST</h1><p><a href="test/manifest.json">Test manifest</a> · <a href="test/audit.json">Catalog audit</a> · <a href="test/credits.json">Credits</a></p><p>This product uses the TMDB API but is not endorsed or certified by TMDB.</p>',encoding="utf-8")
     print(json.dumps(audit,ensure_ascii=False,indent=2))
-    print("PASS: 24 nonempty catalogs, valid IDs, content types, duplicate checks and pagination reconstruction. Client compatibility unverified.")
+    print("PASS: 21 nonempty catalogs, valid IDs, content types, duplicate checks and pagination reconstruction. Client compatibility unverified.")
 
 if __name__=="__main__":
     p=argparse.ArgumentParser();p.add_argument("--source",type=Path,required=True);p.add_argument("--out",type=Path,default=Path("site"));a=p.parse_args();build(a.source,a.out)
