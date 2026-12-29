@@ -5,6 +5,8 @@ on:
     paths:
       - development/build_documentary_test_addon.py
       - development/refine_documentaries.py
+      - development/scan_documentaries.py
+      - development/seed_requested_titles.py
       - .github/workflows/documentary-test-build.yml
   workflow_dispatch:
 permissions:
@@ -25,8 +27,12 @@ jobs:
           run-id: 52451005235
           github-token: ${{ secrets.GITHUB_TOKEN }}
           path: seed
+      - name: Resolve requested documentary series
+        env:
+          TMDB_API_KEY: ${{ secrets.TMDB_API_KEY }}
+        run: python development/seed_requested_titles.py --source seed/expanded/documentary-candidates.json.gz --out seeded/documentary-candidates.json.gz
       - name: Rebuild refined rankings
-        run: python development/refine_documentaries.py --source seed/expanded/documentary-candidates.json.gz --out refined
+        run: python development/refine_documentaries.py --source seeded/documentary-candidates.json.gz --out refined
       - name: Build and verify TEST catalogs
         run: python development/build_documentary_test_addon.py --source refined --out site
       - uses: actions/upload-artifact@v4

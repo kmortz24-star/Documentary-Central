@@ -88,13 +88,15 @@ def classify(x):
         if fit>=3: scores[key]={"fit":fit,"evidence":evidence}
     return scores
 
-def detail(kind,item):
+def detail(kind,item,editorial_imdb=None):
     d=api(f"{kind}/{item['id']}",append_to_response="external_ids,keywords")
     if not d: return None
     genres={g["id"] for g in d.get("genres",[])}
-    if 99 not in genres or genres.intersection({10763,10767,10764}) or d.get("adult"): return None
+    if d.get("adult") or genres.intersection({10763,10767}): return None
+    if not editorial_imdb and (99 not in genres or 10764 in genres): return None
     imdb=(d.get("external_ids") or {}).get("imdb_id") or d.get("imdb_id")
     if not imdb or not re.fullmatch(r"tt\d+",imdb): return None
+    if editorial_imdb and imdb!=editorial_imdb:return None
     title=d.get("title") or d.get("name")
     if not title: return None
     keys=d.get("keywords",{})

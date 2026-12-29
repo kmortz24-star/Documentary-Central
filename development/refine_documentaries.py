@@ -70,6 +70,19 @@ OVERRIDES={
 "tt4299972":(["cults-scams-crime","cold-cases"],["conspiracies-mysteries"]),
 "tt10810430":(["mind-human-behavior"],[]),
 }
+EDITORIAL_FIT={
+"tt10081386":["serial-killers","cults-scams-crime"],
+"tt1066032":["serial-killers","cults-scams-crime","mind-human-behavior"],
+"tt1692535":["serial-killers","cults-scams-crime"],
+"tt2860762":["cults-scams-crime"],
+"tt0247882":["cults-scams-crime"],
+"tt4374302":["cults-scams-crime","mind-human-behavior"],
+}
+EDITORIAL_BOOST={
+"serial-killers":{"tt10081386":1.15,"tt1066032":.65,"tt1692535":.55},
+"cults-scams-crime":{"tt10081386":.75,"tt0247882":.8,"tt5489746":.55,"tt0423652":.45,"tt4189570":.4,"tt2860762":.35},
+"mind-human-behavior":{"tt1066032":.4,"tt4374302":.35},
+}
 EXCLUDE={"tt13650480","tt6323306","tt45368240","tt0484855"}
 def refine(x):
     kw=[normalize(k) for k in x.get("keywords",[])]
@@ -106,6 +119,14 @@ def refine(x):
     for key in add:scores[key]={"fit":max(12,scores.get(key,{}).get("fit",0)),"evidence":["editorial review"]}
     # Explicit title-level corrections from the actual preview. Exact title only.
     corrections={
+        "the three deaths of marisela escobedo":(["cults-scams-crime"],[]),
+        "dear zachary a letter to a son about his father":(["cults-scams-crime"],["mind-human-behavior"]),
+        "the cove":(["nature-wildlife","society-culture"],[]),
+        "earthlings":(["nature-wildlife","society-culture"],[]),
+        "for sama":(["modern-history-war","society-culture"],[]),
+        "citizenfour":(["society-culture","conspiracies-mysteries"],[]),
+        "human":(["society-culture"],[]),
+        "samsara":(["society-culture"],[]),
         "ancient aliens":(["conspiracies-mysteries"],["ancient-history"]),
         "the universe":(["space-universe","science-engineering"],["food-travel"]),
         "life on our planet":(["nature-wildlife"],["disasters"]),
@@ -127,6 +148,8 @@ def refine(x):
     add,remove=corrections.get(title.strip(),([],[]))
     for key in remove:scores.pop(key,None)
     for key in add:scores[key]={"fit":15,"evidence":["editorial review"]}
+    for key in EDITORIAL_FIT.get(x["id"],[]):
+        scores[key]={"fit":max(15,scores.get(key,{}).get("fit",0)),"evidence":["editorial review"]}
     for old,new in MERGE.items():
         if old in scores:
             former=scores.pop(old)
@@ -138,7 +161,10 @@ def refine(x):
 
 def score(x,key=None):
     # Established source score; subject evidence only a limited adjustment.
-    return x["score"]+(min(0.36,x["subjects"][key]["fit"]*.025) if key else 0)
+    if not key:return x["score"]
+    # Do not alter the accepted cold-cases ranking formula.
+    if key=="cold-cases":return x["score"]+min(.36,x["subjects"][key]["fit"]*.025)
+    return x["score"]+min(.7,x["subjects"][key]["fit"]*.045)+EDITORIAL_BOOST.get(key,{}).get(x["id"],0)
 
 def visible(x,key):
     # Preserve all candidates in the master; visible rows require evidence of
@@ -147,10 +173,31 @@ def visible(x,key):
     f=x["subjects"][key]["fit"]
     n=x.get("vote_count",0);v=x.get("vote_average",0);p=x.get("popularity",0)
     if not x.get("poster") or not x.get("overview") or f<4:return False
+    if key in EDITORIAL_FIT.get(x["id"],[]):return True
     if n>=10:return v>=6.0
     if n>=3:return v>=6.5 and (f>=5 or n>=5)
     if n>=1:return v>=7 and f>=5 and (p>=.6 or f>=8)
     return f>=8 and p>=1.2
+
+def pop_culture(x):
+    tags=[normalize(k) for k in x.get("keywords",[])]
+    title=normalize(x["title"])
+    strong=("concert film","live concert","concert","music video","boy band","girl group","k pop","pop star","rock band","music tour","world tour","behind the scenes","making of","making a movie","film production","reunion special","celebrity interview","celebrity culture","fan culture","fandom","music documentary","musician","pop singer")
+    title_markers=("world tour","live in concert","live at","the reunion","making season","behind the scenes","permission to dance","bring the soul","burn the stage","break the silence","bts","blackpink","stray kids","one direction")
+    music="music-entertainment" in x["subjects"]
+    return music or any(matches(t,k) for t in strong for k in tags) or any(matches(t,title) for t in title_markers)
+
+def movie_rank(x):
+    substantive=any(k in PRIMARY and visible(x,k) for k in x["subjects"])
+    topic=any(k in {"society-culture","business-money"} and visible(x,k) for k in x["subjects"])
+    # A pop culture tie-in never outranks a strong non-entertainment documentary.
+    # Allow truly substantive celebrity-related films to survive lower in the row.
+    if pop_culture(x):tier=0 if not substantive else 1
+    elif substantive:tier=4
+    elif topic:tier=3
+    elif "biography" in x["subjects"] or "sports" in x["subjects"]:tier=1
+    else:tier=2
+    return (tier,x["score"])
 
 def main():
     p=argparse.ArgumentParser();p.add_argument("--source",required=True);p.add_argument("--out",default="refined");a=p.parse_args()
@@ -201,7 +248,14 @@ def main():
     trending=[x for _,x in sorted([(v,x) for v,x in recent if v is not None],key=lambda a:(-a[0],a[1]["id"]))[:70]]
     shuffle=choose([x for x in eligible.values() if x.get("vote_count",0)>=5 and x.get("vote_average",0)>=6.5],200,.75,str(today),25)
     must=choose([x for x in ranked if x["id"] in visible_ids and x.get("vote_count",0)>=30 and x.get("vote_average",0)>=7],200,.85,str(today.isocalendar()[:2]),25)
-    movies=[x for x in ranked if x["type"]=="movie" and x.get("poster") and x.get("vote_count",0)>=20 and x.get("vote_average",0)>=6.5][:300]
+    movie_pool=[x for x in ranked if x["type"]=="movie" and x.get("poster") and x.get("vote_count",0)>=20 and x.get("vote_average",0)>=6.5]
+    movies=sorted(movie_pool,key=lambda x:(-movie_rank(x)[0],-movie_rank(x)[1],x["id"]))[:300]
+    assert not any(pop_culture(x) and not any(k in PRIMARY and visible(x,k) for k in x["subjects"]) for x in movies[:100])
+    for key in ("serial-killers","cults-scams-crime"):
+        assert any(x["id"]=="tt10081386" for x in rows[key]), "Requested title missing from "+key
+    print("Documentary Movies first 25:", " | ".join(x["title"] for x in movies[:25]))
+    print("Very Scary People ranks:", {key:next(i+1 for i,x in enumerate(rows[key]) if x["id"]=="tt10081386") for key in ("serial-killers","cults-scams-crime")})
+    print("Movie row pop-culture count:",sum(pop_culture(x) for x in movies))
     out=Path(a.out);out.mkdir(parents=True,exist_ok=True)
     with gzip.open(out/"documentary-master-preview.json.gz","wt",encoding="utf-8") as f:json.dump(data,f,ensure_ascii=False)
     preview={k:[{"title":x["title"],"id":x["id"],"score":x["score"],"subjects":x["subjects"]} for x in row[:50]] for k,row in rows.items()}
