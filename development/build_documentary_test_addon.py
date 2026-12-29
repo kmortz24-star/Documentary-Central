@@ -18,7 +18,7 @@ def build(source,out):
     catalogs=json.loads((source/"catalogs.json").read_text())
     assert list(catalogs)==[k for k,_ in LAYOUT]
     root=out/"test"
-    manifest={"id":"com.kevin.documentarydepot.test","version":"0.6.0","name":"Documentary Depot TEST","description":"Curated documentary catalogs (test only). No streaming links. This product uses the TMDB API but is not endorsed or certified by TMDB.","resources":["catalog"],"types":["movie","series","all"],"idPrefixes":["tt"],"catalogs":[]}
+    manifest={"id":"com.kevin.documentarydepot.test","version":"0.6.1","name":"Documentary Depot TEST","description":"Curated documentary catalogs (test only). No streaming links. This product uses the TMDB API but is not endorsed or certified by TMDB.","resources":["catalog"],"types":["movie","series","all"],"idPrefixes":["tt"],"catalogs":[]}
     # Match existing mixed-type BingeCat catalogs; each item retains its actual type.
     # If the Nuvio client fails to display mixed catalogs, revise after client test.
     artwork=Path("ChatGPT Image Sep 8, 2026, 07_35_58 PM.png")

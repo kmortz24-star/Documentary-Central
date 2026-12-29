@@ -311,11 +311,17 @@ def main():
         ids={x["id"] for x in result}
         result.extend(x for x in sorted(p+s,key=lambda x:-score(x)) if x["id"] not in ids and len(result)<n)
         if protect>=40:
-            # Keep a visible elite tier. Rotate remaining selections, not the entire row.
+            # Protect the best 40 within the first 60, not fixed positions.
             protected=sorted([x for x in result if preferred(x)],key=lambda x:(-score(x),x["id"]))[:protect]
             ids={x["id"] for x in protected}
-            tail=[x for x in result if x["id"] not in ids];r.shuffle(tail)
-            return protected+tail
+            tail=[x for x in result if x["id"] not in ids]
+            strong=sorted([x for x in tail if preferred(x)],key=lambda x:(-score(x),x["id"]))[:60]
+            rotating=r.sample(strong,min(20,len(strong)))
+            top=protected+rotating;r.shuffle(top)
+            top_ids={x["id"] for x in top}
+            tail=[x for x in tail if x["id"] not in top_ids];r.shuffle(tail)
+            assert ids<={x["id"] for x in top}
+            return top+tail
         r.shuffle(result)
         return result
     today=dt.date.today()
@@ -357,11 +363,11 @@ def main():
     (out/"catalogs.json").write_text(json.dumps({key:[x["id"] for x in row] for key,row in ordered},ensure_ascii=False))
     (out/"review.json").write_text(json.dumps(preview,indent=2,ensure_ascii=False))
     assert all(len({x["id"] for x in row})==len(row) for row in [*rows.values(),must,shuffle,movies,trending])
-    audit={"master":len(data),"unique_subject_visible":len(visible_ids),"new_trending":len(trending),"unclassified":sum(not x["subjects"] for x in data),"counts":{k:len(v) for k,v in rows.items()},"must_watch":{"count":len(must),"primary":sum(map(preferred,must))},"daily_shuffle":{"count":len(shuffle),"primary":sum(map(preferred,shuffle))}}
+    audit={"master":len(data),"unique_subject_visible":len(visible_ids),"new_trending":len(trending),"unclassified":sum(not x["subjects"] for x in data),"counts":{k:len(v) for k,v in rows.items()},"must_watch":{"count":len(must),"primary":sum(map(preferred,must)),"protected_window":60,"fixed_positions":0},"daily_shuffle":{"count":len(shuffle),"primary":sum(map(preferred,shuffle))}}
     (out/"audit.json").write_text(json.dumps(audit,indent=2))
     print(json.dumps(audit,indent=2))
     print("Subject visibility audit:",json.dumps({k:{"visible":len(row),"candidate":sum(k in x["subjects"] for x in data),"under_3_votes":sum(x.get("vote_count",0)<3 for x in row)} for k,row in rows.items()}))
     print("new-trending:", " | ".join(x["title"] for x in trending[:15]))
     for k,row in rows.items():print(k,":"," | ".join(x["title"] for x in row[:15]))
-    print("Must Watch protected first 15:", " | ".join(x["title"] for x in must[:15]))
+    print("Must Watch rotating first 15:", " | ".join(x["title"] for x in must[:15]))
 if __name__=="__main__":main()
