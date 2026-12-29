@@ -80,6 +80,22 @@ def refine(x):
     add,remove=OVERRIDES.get(x["id"],([],[]))
     for key in remove:scores.pop(key,None)
     for key in add:scores[key]={"fit":max(12,scores.get(key,{}).get("fit",0)),"evidence":["editorial review"]}
+    # Explicit title-level corrections from the actual preview. Exact title only.
+    corrections={
+        "blackfish":(["nature-wildlife","society-culture"],["mind-human-behavior"]),
+        "seaspiracy":(["nature-wildlife","society-culture"],["disasters"]),
+        "frozen planet":(["nature-wildlife"],["adventure-survival"]),
+        "a perfect planet":(["nature-wildlife"],["science-engineering"]),
+        "the green planet":(["nature-wildlife"],["science-engineering"]),
+        "life":(["nature-wildlife"],["science-engineering"]),
+        "an honest liar":(["biography","mind-human-behavior"],["paranormal"]),
+        "the mind explained":(["mind-human-behavior","science-engineering"],[]),
+        "inside the mind of a cat":(["nature-wildlife"],["mind-human-behavior"]),
+        "the crime of the century":(["cults-scams-crime","health-medicine"],["conspiracies-mysteries"]),
+    }
+    add,remove=corrections.get(title.strip(),([],[]))
+    for key in remove:scores.pop(key,None)
+    for key in add:scores[key]={"fit":15,"evidence":["editorial review"]}
     return scores
 
 def score(x,key=None):
@@ -135,6 +151,8 @@ def main():
     with gzip.open(out/"documentary-master-preview.json.gz","wt",encoding="utf-8") as f:json.dump(data,f,ensure_ascii=False)
     preview={k:[{"title":x["title"],"id":x["id"],"score":x["score"],"subjects":x["subjects"]} for x in row[:50]] for k,row in rows.items()}
     for k,row in (("new-trending",trending),("must-watch",must),("daily-shuffle",shuffle),("documentary-movies",movies)):preview[k]=[{"title":x["title"],"id":x["id"],"score":x["score"],"subjects":x["subjects"]} for x in row]
+    ordered=[("new-trending",trending),("daily-shuffle",shuffle),("must-watch",must),("documentary-movies",movies),*rows.items()]
+    (out/"catalogs.json").write_text(json.dumps({key:[x["id"] for x in row] for key,row in ordered},ensure_ascii=False))
     (out/"review.json").write_text(json.dumps(preview,indent=2,ensure_ascii=False))
     assert all(len({x["id"] for x in row})==len(row) for row in [*rows.values(),must,shuffle,movies,trending])
     audit={"master":len(data),"new_trending":len(trending),"unclassified":sum(not x["subjects"] for x in data),"counts":{k:len(v) for k,v in rows.items()},"must_watch":{"count":len(must),"primary":sum(map(preferred,must))},"daily_shuffle":{"count":len(shuffle),"primary":sum(map(preferred,shuffle))}}
