@@ -1,0 +1,201 @@
+"""Conservative subject refinement and discovery preview."""
+import argparse, datetime as dt, gzip, json, random, re, math
+from pathlib import Path
+from scan_documentaries import ROWS as ORIGINAL_ROWS, normalize, matches
+
+# More specific evidence gates; do not allow a single incidental generic tag.
+MERGE={"paranormal":"conspiracies-mysteries","health-medicine":"mind-human-behavior","adventure-survival":"disasters"}
+NAMES={"conspiracies-mysteries":"Mysteries, Conspiracies & Paranormal","mind-human-behavior":"Mind, Body & Medicine","disasters":"Disasters, Adventure & Survival"}
+ROWS=[(k,NAMES.get(k,n),terms) for k,n,terms in ORIGINAL_ROWS if k not in MERGE]
+PRIMARY={k for k,_,_ in ROWS[:11]}
+GATES={
+"serial-killers":"serial killer|serial murder|serial killings|serial murderer|serial killing",
+"cold-cases":"cold case|unsolved case|unsolved murder|unsolved mystery|missing person|missing child|missing woman|missing man|disappearance|missing people",
+"cults-scams-crime":"true crime|crime documentary|criminal investigation|murder investigation|serial killer|cult|fraud|scam|heist|con artist|wrongful conviction|organized crime|drug cartel|criminal justice|crime investigation|homicide|criminal case|murder case",
+"conspiracies-mysteries":"conspiracy theory|conspiracy theories|government cover up|government secrets|secret society|unexplained phenomenon|unsolved mystery|ufo|uap|historical mystery|historical mysteries|cover up",
+"paranormal":"paranormal|haunted house|haunting|ghost hunting|ghost hunter|ghost story|ghost stories|supernatural phenomenon|cryptid|ufology|ufo|uap|alien encounter|bigfoot|poltergeist",
+"mind-human-behavior":"psychology|human behavior|human behaviour|neuroscience|cognition|consciousness|social experiment|human mind|mental health documentary|brain documentary|psychological documentary|psychology documentary|anxiety disorders|brain works|psychological experiment|psychiatry",
+"science-engineering":"science documentary|science and technology|engineering|invention|physics|chemistry|mathematics|robotics|artificial intelligence|computer science|manufacturing|scientific discovery|scientific research|science education|scientist|science experiment|technology documentary|how it s made",
+"space-universe":"astronomy|space exploration|outer space|solar system|astronaut|nasa|cosmos|black hole|spacecraft|galaxy|planetary science|astrophysics|space travel|space documentary|space mission|space program|cosmic",
+"nature-wildlife":"wildlife documentary|nature documentary|animal documentary|natural history|wildlife|marine life|ecosystem|biodiversity|conservation|animal behavior|paleontology|dinosaur|dinosaurs|ocean life|animal kingdom|sea animals|nature series",
+"ancient-history":"ancient history|archaeology|archeology|ancient egypt|ancient rome|ancient greece|ancient civilization|ancient world|pyramid|medieval|historical artifact|ancient civilization|ancient history documentary|ancient ruins|roman empire|ancient civilizations|ancient mysteries",
+"modern-history-war":"world war|military history|holocaust|cold war|vietnam war|historical event|modern history|historical archive|history documentary|war documentary|civil war|war history|historical documentary|civil rights movement|historical footage",
+"disasters":"earthquake|tsunami|volcanic eruption|hurricane|plane crash|aviation accident|shipwreck|nuclear accident|industrial accident|wildfire|natural disaster|disaster documentary|disaster investigation|aviation disaster|flood disaster|catastrophic accident|volcanic disaster",
+"biography":"biography|biographical documentary|biographic documentary|life story|autobiography|memoir|biographical|portrait of",
+"adventure-survival":"mountaineering|mountain climbing|rock climbing|survival story|survival documentary|polar expedition|trekking|extreme sports|adventure documentary|expedition documentary|arctic expedition|antarctic expedition|outdoor adventure|mountain expedition|solo expedition|exploration documentary",
+"society-culture":"social issues|social inequality|social documentary|social cultural documentary|social and cultural documentary|cultural documentary|human rights|immigration|poverty|subculture|racial discrimination|racism|social commentary|cultural identity|political documentary|social justice|social movement",
+"health-medicine":"medical documentary|medicine|medical science|disease|surgery|public health|pandemic|epidemic|nutrition|cancer|healthcare|medical research|medical investigation|medical condition|medical treatment",
+"sports":"sports documentary|sports team|athlete|football|basketball|baseball|soccer|boxing|olympics|tennis|motor racing|wrestling|cycling|sports",
+"music-entertainment":"music documentary|musician|music concert|concert film|rock band|hip hop|filmmaking|film industry|performing arts|entertainment industry|actor|singer|behind the scenes|music",
+"food-travel":"food documentary|cooking|culinary|chef|restaurant|tourism|gastronomy|cuisine|road trip|travel documentary|travel show|travel series|travelogue",
+"business-money":"financial crisis|stock market|financial fraud|economics|entrepreneur|corporation|capitalism|banking|wall street|economic history|business documentary|finance|corporate fraud|economic documentary|financial documentary"
+}
+GATES["mind-human-behavior"]+="|human psychology|psychological|psychological research|psychological study|neuropsychology|behavioral science|behavioural science|human brain|brain research|brain function|human cognition|cognitive science|mental illness|mental health|psychotherapy|psychologist|psychiatrist|behavioral psychology|human nature|human emotions|decision making|social psychology|human consciousness|mindfulness|human intelligence"
+GATES["adventure-survival"]+="|jungle survival|wilderness survival|struggle for survival|survival expedition|mountain expedition|ocean expedition|search and rescue|solo journey"
+GATES["ancient-history"]+="|ancient civilization|egyptology|archaeological excavation|ancient egyptian|roman history|ancient empires|ancient temples|archaeological discoveries"
+GATES["disasters"]+="|air crash|aircraft crash|rescue operation|catastrophic event|disaster recovery|maritime disaster|environmental disaster"
+GATES["cults-scams-crime"]+="|pyramid scheme|financial crime|criminal documentary"
+GATES["business-money"]+="|pyramid scheme|hedge fund|financial markets|corporate scandal"
+GATES["mind-human-behavior"]+="|human brain|cognitive psychology|human nature|behavioral science|human intelligence"
+GATES["health-medicine"]+="|human body|human anatomy|human physiology|medical discoveries|human biology|medicine documentary"
+GATES["serial-killers"]+="|serial killings|serial killers|serial murderers"
+GATES["cold-cases"]+="|missing persons|missing children|unsolved crimes|cold cases|missing persons case"
+GATES["ancient-history"]+="|ancient cultures|ancient civilizations|archaeologist|archaeologists|ancient ruins|ancient monument"
+GATES["science-engineering"]+="|science|scientific innovation|engineering marvel|engineering marvels|technology|engineering project"
+GATES["food-travel"]+="|travel|food culture|food history|food science"
+GATES["business-money"]+="|business|economic policy|corporate crime|financial scandal"
+GATES["adventure-survival"]+="|survival|exploration|expedition|mountaineer"
+OVERRIDES={
+"tt0069090":(["music-entertainment"],["ancient-history"]),
+"tt3762912":(["business-money","cults-scams-crime"],["ancient-history","health-medicine"]),
+"tt32493765":(["nature-wildlife"],["disasters","ancient-history"]),
+"tt8420184":(["sports"],["music-entertainment"]),
+"tt15384346":(["music-entertainment"],["cults-scams-crime","conspiracies-mysteries"]),
+"tt21340412":(["nature-wildlife"],["mind-human-behavior"]),
+"tt11937680":(["nature-wildlife"],["adventure-survival"]),
+"tt5929776":(["nature-wildlife","society-culture"],["disasters"]),
+"tt9098872":(["adventure-survival","disasters"],[]),
+"tt34058121":(["adventure-survival","disasters"],[]),
+"tt0145046":(["modern-history-war","adventure-survival","biography"],["disasters"]),
+"tt14055432":(["health-medicine","cults-scams-crime"],["conspiracies-mysteries"]),
+
+"tt35237771":(["nature-wildlife"],["paranormal"]),
+"tt0081846":(["science-engineering","space-universe"],["modern-history-war","adventure-survival","food-travel"]),
+"tt6769208":(["nature-wildlife"],["science-engineering","adventure-survival"]),
+"tt10324164":(["nature-wildlife"],["ancient-history"]),
+"tt5895028":(["society-culture","modern-history-war"],["conspiracies-mysteries","cults-scams-crime"]),
+"tt3674140":(["biography","society-culture"],["cults-scams-crime","disasters","nature-wildlife"]),
+"tt0085809":(["society-culture"],["disasters","science-engineering","nature-wildlife"]),
+"tt12987894":(["cults-scams-crime"],["cold-cases"]),
+"tt4299972":(["cults-scams-crime","cold-cases"],["conspiracies-mysteries"]),
+"tt10810430":(["mind-human-behavior"],[]),
+}
+EXCLUDE={"tt13650480","tt6323306","tt45368240","tt0484855"}
+def refine(x):
+    kw=[normalize(k) for k in x.get("keywords",[])]
+    title=normalize(x["title"]); overview=normalize(x.get("overview",""))
+    scores={}
+    for key,terms in GATES.items():
+        fit=0; evidence=[]
+        for term in terms.split("|"):
+            points=(5 if any(matches(term,k) for k in kw) else 0)+(4 if matches(term,title) else 0)+(2 if matches(term,overview) else 0)
+            if points: fit+=points;evidence.append(term)
+        # Permit a clear single subject phrase in the title/keywords or repeated
+        # overview evidence. Generic one-word synopsis mentions still do not qualify.
+        if fit>=4 or (fit>=2 and any(len(t.split())>=2 for t in evidence) and key not in {"biography","sports","music-entertainment"}):
+            scores[key]={"fit":fit,"evidence":evidence}
+    if "nature-wildlife" in scores and "ancient-history" in scores and any(matches(t," ".join(kw)+overview+title) for t in ("dinosaur","dinosaurs","paleontology")) and not any(matches(t," ".join(kw)+title) for t in ("archaeology","archeology","ancient civilization")):
+        scores.pop("ancient-history",None)
+    # A generic overview phrase is weaker than specific subject metadata.
+    for key,generic in {
+        "business-money":{"business","finance","corporation"},
+        "food-travel":{"travel","food"},
+        "adventure-survival":{"survival","exploration","expedition"},
+        "science-engineering":{"science","technology"},
+    }.items():
+        if key in scores and set(scores[key]["evidence"]) <= generic and scores[key]["fit"]<5:scores.pop(key,None)
+    # Suppress incidental context and ambiguous keyword phrases.
+    tags=" ".join(kw)
+    if matches("pyramid scheme",tags):scores.pop("ancient-history",None)
+    if any(matches(t,tags) for t in ("concert film","music concert","live performance")) and not any(matches(t,tags) for t in ("archaeology","archeology","ancient history")):scores.pop("ancient-history",None)
+    if any(matches(t,tags) for t in ("making of","based on tv series","behind the scenes")) and not any(matches(t,tags) for t in ("true crime","crime documentary","criminal investigation")):scores.pop("cults-scams-crime",None)
+    if "sports" in scores and set(scores.get("music-entertainment",{}).get("evidence",[])) <= {"behind the scenes","actor","music"}:scores.pop("music-entertainment",None)
+    if any(matches(t,tags) for t in ("animal psychology","animal intelligence","animal behavior","animal behaviour")) and not any(matches(t,tags) for t in ("human psychology","human behavior","human behaviour","human brain")):scores.pop("mind-human-behavior",None)
+    add,remove=OVERRIDES.get(x["id"],([],[]))
+    for key in remove:scores.pop(key,None)
+    for key in add:scores[key]={"fit":max(12,scores.get(key,{}).get("fit",0)),"evidence":["editorial review"]}
+    # Explicit title-level corrections from the actual preview. Exact title only.
+    corrections={
+        "ancient aliens":(["conspiracies-mysteries"],["ancient-history"]),
+        "the universe":(["space-universe","science-engineering"],["food-travel"]),
+        "life on our planet":(["nature-wildlife"],["disasters"]),
+        "searching for sugar man":(["music-entertainment","biography"],["business-money"]),
+        "jodorowsky s dune":(["music-entertainment"],["business-money"]),
+        "hearts of darkness a filmmaker s apocalypse":(["music-entertainment"],["business-money","disasters"]),
+        "never sleep again the elm street legacy":(["music-entertainment"],["business-money","paranormal"]),
+        "blackfish":(["nature-wildlife","society-culture"],["mind-human-behavior"]),
+        "seaspiracy":(["nature-wildlife","society-culture"],["disasters"]),
+        "frozen planet":(["nature-wildlife"],["adventure-survival"]),
+        "a perfect planet":(["nature-wildlife"],["science-engineering"]),
+        "the green planet":(["nature-wildlife"],["science-engineering"]),
+        "life":(["nature-wildlife"],["science-engineering"]),
+        "an honest liar":(["biography","mind-human-behavior"],["paranormal"]),
+        "the mind explained":(["mind-human-behavior","science-engineering"],[]),
+        "inside the mind of a cat":(["nature-wildlife"],["mind-human-behavior"]),
+        "the crime of the century":(["cults-scams-crime","health-medicine"],["conspiracies-mysteries"]),
+    }
+    add,remove=corrections.get(title.strip(),([],[]))
+    for key in remove:scores.pop(key,None)
+    for key in add:scores[key]={"fit":15,"evidence":["editorial review"]}
+    for old,new in MERGE.items():
+        if old in scores:
+            former=scores.pop(old)
+            if new in scores:
+                current=scores[new]
+                scores[new]={"fit":max(current["fit"],former["fit"]),"evidence":sorted(set(current["evidence"]+former["evidence"]))}
+            else:scores[new]=former
+    return scores
+
+def score(x,key=None):
+    # Established source score; subject evidence only a limited adjustment.
+    return x["score"]+(min(0.36,x["subjects"][key]["fit"]*.025) if key else 0)
+
+def main():
+    p=argparse.ArgumentParser();p.add_argument("--source",required=True);p.add_argument("--out",default="refined");a=p.parse_args()
+    with gzip.open(a.source,"rt",encoding="utf-8") as f:raw=json.load(f)
+    data=[]
+    for x in raw:
+        kw={k.lower() for k in x.get("keywords",[])}
+        if x["id"] in EXCLUDE or kw.intersection({"stand-up comedy","clip show","softcore","pornography","docudrama","fictional documentary","mockumentary"}):continue
+        x["subjects"]=refine(x);data.append(x)
+    rows={k:sorted([x for x in data if k in x["subjects"]],key=lambda x:(-score(x,k),x["id"])) for k,_,_ in ROWS}
+    ranked=sorted(data,key=lambda x:(-score(x),x["id"]))
+    def preferred(x):return bool(PRIMARY.intersection(x["subjects"]))
+    eligible={x["id"]:x for row in rows.values() for x in row[:max(1,math.ceil(len(row)*.2))]}
+    def choose(pool,n,fraction,seed,protect):
+        r=random.Random(seed)
+        p=[x for x in pool if preferred(x)];s=[x for x in pool if not preferred(x) and x["subjects"]]
+        p=sorted(p,key=lambda x:(-score(x),x["id"]));s=sorted(s,key=lambda x:(-score(x),x["id"]))
+        def rotate(arr,size):
+            head=arr[:min(protect,size)]
+            tail=arr[len(head):]
+            # Favor stronger entries with bounded candidate pool.
+            return head+r.sample(tail[:max(0,(size-len(head))*3)],min(size-len(head),len(tail)))
+        result=rotate(p,round(n*fraction))+rotate(s,n-round(n*fraction))
+        ids={x["id"] for x in result}
+        result.extend(x for x in sorted(p+s,key=lambda x:-score(x)) if x["id"] not in ids and len(result)<n)
+        r.shuffle(result)
+        return result
+    today=dt.date.today()
+    def recent_score(x):
+        def parse(v):
+            try:return dt.date.fromisoformat(v or "")
+            except ValueError:return None
+        dates=[parse(x.get("date"))]
+        if x["type"]=="series":
+            dates.append(parse(x.get("last_air_date")))
+        past=[(today-v).days for v in dates if v and v<=today]
+        age=min(past,default=9999)
+        if age>84:return None
+        # Distinguish a new release/returning series from an upcoming title.
+        freshness=4 if age<=14 else 2.7 if age<=28 else 1.2 if age<=56 else .15
+        return freshness+score(x)*.6+min(2,math.log10(x.get("popularity",0)+1))*.55+(.35 if preferred(x) else 0)
+    recent=[(recent_score(x),x) for x in ranked]
+    trending=[x for _,x in sorted([(v,x) for v,x in recent if v is not None],key=lambda a:(-a[0],a[1]["id"]))[:70]]
+    shuffle=choose(list(eligible.values()),200,.75,str(today),25)
+    must=choose([x for x in ranked if x.get("vote_count",0)>=30 and x.get("vote_average",0)>=7],200,.85,str(today.isocalendar()[:2]),25)
+    movies=[x for x in ranked if x["type"]=="movie"][:300]
+    out=Path(a.out);out.mkdir(parents=True,exist_ok=True)
+    with gzip.open(out/"documentary-master-preview.json.gz","wt",encoding="utf-8") as f:json.dump(data,f,ensure_ascii=False)
+    preview={k:[{"title":x["title"],"id":x["id"],"score":x["score"],"subjects":x["subjects"]} for x in row[:50]] for k,row in rows.items()}
+    for k,row in (("new-trending",trending),("must-watch",must),("daily-shuffle",shuffle),("documentary-movies",movies)):preview[k]=[{"title":x["title"],"id":x["id"],"score":x["score"],"subjects":x["subjects"]} for x in row]
+    ordered=[("new-trending",trending),("daily-shuffle",shuffle),("must-watch",must),("documentary-movies",movies),*rows.items()]
+    (out/"catalogs.json").write_text(json.dumps({key:[x["id"] for x in row] for key,row in ordered},ensure_ascii=False))
+    (out/"review.json").write_text(json.dumps(preview,indent=2,ensure_ascii=False))
+    assert all(len({x["id"] for x in row})==len(row) for row in [*rows.values(),must,shuffle,movies,trending])
+    audit={"master":len(data),"new_trending":len(trending),"unclassified":sum(not x["subjects"] for x in data),"counts":{k:len(v) for k,v in rows.items()},"must_watch":{"count":len(must),"primary":sum(map(preferred,must))},"daily_shuffle":{"count":len(shuffle),"primary":sum(map(preferred,shuffle))}}
+    (out/"audit.json").write_text(json.dumps(audit,indent=2))
+    print(json.dumps(audit,indent=2))
+    print("new-trending:", " | ".join(x["title"] for x in trending[:15]))
+    for k,row in rows.items():print(k,":"," | ".join(x["title"] for x in row[:8]))
+if __name__=="__main__":main()

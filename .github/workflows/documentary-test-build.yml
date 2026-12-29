@@ -1,0 +1,55 @@
+name: Documentary Depot - TEST site build
+on:
+  push:
+    branches: [main]
+    paths:
+      - development/build_documentary_test_addon.py
+      - development/refine_documentaries.py
+      - .github/workflows/documentary-test-build.yml
+  workflow_dispatch:
+permissions:
+  contents: read
+  actions: read
+jobs:
+  build:
+    runs-on: ubuntu-latest
+    timeout-minutes: 10
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-python@v5
+        with:
+          python-version: '3.12'
+      - uses: actions/download-artifact@v4
+        with:
+          name: documentary-depot-expanded-review
+          run-id: 52451005235
+          github-token: ${{ secrets.GITHUB_TOKEN }}
+          path: seed
+      - name: Rebuild refined rankings
+        run: python development/refine_documentaries.py --source seed/expanded/documentary-candidates.json.gz --out refined
+      - name: Build and verify TEST catalogs
+        run: python development/build_documentary_test_addon.py --source refined --out site
+      - uses: actions/upload-artifact@v4
+        with:
+          name: documentary-depot-test-site
+          path: site/
+          include-hidden-files: true
+          if-no-files-found: error
+          retention-days: 30
+      - uses: actions/upload-pages-artifact@v3
+        with:
+          path: site
+  deploy:
+    needs: build
+    runs-on: ubuntu-latest
+    permissions:
+      contents: read
+      pages: write
+      id-token: write
+    environment:
+      name: github-pages
+      url: ${{ steps.deployment.outputs.page_url }}
+    steps:
+      - name: Deploy Documentary Depot TEST
+        id: deployment
+        uses: actions/deploy-pages@v4
