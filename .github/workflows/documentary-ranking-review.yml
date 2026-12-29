@@ -1,0 +1,34 @@
+name: Documentary Depot - ranking review
+on:
+  push:
+    branches: [depot-test]
+    paths:
+      - development/refine_documentaries.py
+      - .github/workflows/documentary-ranking-review.yml
+  workflow_dispatch:
+permissions:
+  contents: read
+  actions: read
+jobs:
+  review:
+    runs-on: ubuntu-latest
+    timeout-minutes: 10
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-python@v5
+        with:
+          python-version: '3.12'
+      - uses: actions/download-artifact@v4
+        with:
+          name: documentary-depot-candidate-review
+          run-id: 52446066401
+          github-token: ${{ secrets.GITHUB_TOKEN }}
+          path: seed
+      - name: Review subject fit and discovery balance
+        run: python development/refine_documentaries.py --source seed/documentary-candidates.json.gz --out refined
+      - uses: actions/upload-artifact@v4
+        with:
+          name: documentary-depot-ranking-review
+          path: refined/
+          if-no-files-found: error
+          retention-days: 30
