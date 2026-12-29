@@ -2,11 +2,11 @@
   "date": "2026-12-29",
   "discovery_week": "2026-W53",
   "next_cursor": 120,
-  "master_before": 7742,
-  "master_after": 7759,
-  "requested": 313,
-  "updated": 200,
-  "added": 17,
+  "master_before": 7759,
+  "master_after": 7761,
+  "requested": 100,
+  "updated": 0,
+  "added": 2,
   "retained_on_missing_metadata": 0,
-  "already_refreshed_today": false
+  "already_refreshed_today": true
 }
