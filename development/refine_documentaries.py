@@ -150,6 +150,59 @@ def refine(x):
         "inside the mind of a cat":(["nature-wildlife"],["mind-human-behavior"]),
         "the crime of the century":(["cults-scams-crime","health-medicine"],["conspiracies-mysteries"]),
     }
+    # Targeted corrections identified in the published top-50 catalog audit.
+    corrections.update({
+        "still a michael j fox movie":(["biography","mind-human-behavior"],[]),
+        "cobain montage of heck":(["music-entertainment","biography"],["mind-human-behavior"]),
+        "robin williams come inside my mind":(["music-entertainment","biography"],["mind-human-behavior"]),
+        "life itself":(["biography","music-entertainment"],["mind-human-behavior","business-money"]),
+        "val":(["biography","music-entertainment"],["mind-human-behavior","business-money"]),
+        "sly":(["biography","music-entertainment"],["business-money"]),
+        "spielberg":(["biography","music-entertainment"],["business-money"]),
+        "the pixar story":(["music-entertainment"],["business-money"]),
+        "side by side":(["music-entertainment"],["business-money"]),
+        "burden of dreams":(["music-entertainment"],["business-money"]),
+        "qt8 the first eight":(["music-entertainment"],["business-money"]),
+        "the sparks brothers":(["music-entertainment","biography"],["business-money"]),
+        "78 52":(["music-entertainment"],["business-money"]),
+        "s is for stanley":(["music-entertainment","biography"],["business-money"]),
+        "making the shining":(["music-entertainment"],["business-money"]),
+        "five came back":(["music-entertainment","modern-history-war"],["business-money"]),
+        "de palma":(["music-entertainment","biography"],["business-money"]),
+        "electric boogaloo the wild untold story of cannon films":(["music-entertainment"],["business-money"]),
+        "coldplay a head full of dreams":(["music-entertainment"],["cults-scams-crime"]),
+        "interstellar nolan s odyssey":(["music-entertainment"],["space-universe","science-engineering","adventure-survival","disasters"]),
+        "james cameron s story of science fiction":(["music-entertainment"],["science-engineering"]),
+        "into the universe with stephen hawking":(["space-universe","science-engineering"],["food-travel"]),
+        "unknown cosmic time machine":(["space-universe","science-engineering"],["food-travel"]),
+        "challenger the final flight":(["space-universe","science-engineering","disasters"],["food-travel"]),
+        "american animals":(["cults-scams-crime"],["food-travel"]),
+        "the true story of pirates":(["modern-history-war"],["ancient-history"]),
+        "monkey kingdom":(["nature-wildlife"],["ancient-history","adventure-survival","disasters"]),
+        "nostalgia for the light":(["space-universe","society-culture"],["ancient-history"]),
+        "march of the penguins":(["nature-wildlife"],["adventure-survival","disasters"]),
+        "savage kingdom":(["nature-wildlife"],["adventure-survival","disasters"]),
+        "the secret world of nature spain":(["nature-wildlife"],["adventure-survival","disasters"]),
+        "parenthood":(["nature-wildlife"],["adventure-survival","disasters"]),
+        "polar bear":(["nature-wildlife"],["adventure-survival","disasters"]),
+        "waking sleeping beauty":(["music-entertainment"],["adventure-survival","disasters"]),
+        "the farthest":(["space-universe","science-engineering"],["adventure-survival","disasters"]),
+        "good night oppy":(["space-universe","science-engineering"],["adventure-survival","disasters"]),
+        "for all mankind":(["space-universe","modern-history-war"],["adventure-survival","disasters"]),
+        "the mind explained":(["mind-human-behavior","science-engineering"],[]),
+        "mind field":(["mind-human-behavior","science-engineering"],[]),
+        "how to change your mind":(["mind-human-behavior"],[]),
+        "stutz":(["mind-human-behavior"],[]),
+        "three identical strangers":(["mind-human-behavior","cults-scams-crime"],[]),
+        "once upon a time life":(["mind-human-behavior"],[]),
+        "the human body":(["mind-human-behavior","science-engineering"],[]),
+        "the brain with david eagleman":(["mind-human-behavior","science-engineering"],[]),
+        "the mind of a murderer":(["mind-human-behavior","cults-scams-crime"],[]),
+        "crazy not insane":(["mind-human-behavior","serial-killers"],[]),
+        "the iceman and the psychiatrist":(["mind-human-behavior","serial-killers"],[]),
+        "forensic files":(["cults-scams-crime"],["science-engineering"]),
+        "one last adventure the making of stranger things 5":(["music-entertainment"],["society-culture"]),
+    })
     add,remove=corrections.get(title.strip(),([],[]))
     for key in remove:scores.pop(key,None)
     for key in add:scores[key]={"fit":15,"evidence":["editorial review"]}
@@ -169,7 +222,21 @@ def score(x,key=None):
     if not key:return x["score"]
     # Do not alter the accepted cold-cases ranking formula.
     if key=="cold-cases":return x["score"]+min(.36,x["subjects"][key]["fit"]*.025)
-    return x["score"]+min(.7,x["subjects"][key]["fit"]*.045)+EDITORIAL_BOOST.get(key,{}).get(x["id"],0)
+    base=x["score"]+min(.7,x["subjects"][key]["fit"]*.045)+EDITORIAL_BOOST.get(key,{}).get(x["id"],0)
+    # Audience popularity measures attention, not documentary excellence.
+    n=x.get("vote_count",0);v=x.get("vote_average",0)
+    if key=="serial-killers" and n>=20:
+        base-=max(0,7.4-v)*.85
+    if key=="biography" and pop_culture(x) and not crime_led(x):
+        base-=.85
+    if key=="mind-human-behavior":
+        title=normalize(x["title"])
+        direct=("the mind explained","mind field","how to change your mind","stutz","three identical strangers","once upon a time life","the human body","the brain with david eagleman","the mind of a murderer","crazy not insane","the iceman and the psychiatrist")
+        if title.strip() in direct:base+=.9
+        elif pop_culture(x) and not crime_led(x):base-=1.05
+    if key in {"business-money","ancient-history","science-engineering","space-universe","food-travel","disasters"} and pop_culture(x) and not crime_led(x):
+        base-=1.0
+    return base
 
 def visible(x,key):
     # Preserve all candidates in the master; visible rows require evidence of
@@ -243,6 +310,12 @@ def main():
         result=rotate(p,round(n*fraction))+rotate(s,n-round(n*fraction))
         ids={x["id"] for x in result}
         result.extend(x for x in sorted(p+s,key=lambda x:-score(x)) if x["id"] not in ids and len(result)<n)
+        if protect>=40:
+            # Keep a visible elite tier. Rotate remaining selections, not the entire row.
+            protected=sorted([x for x in result if preferred(x)],key=lambda x:(-score(x),x["id"]))[:protect]
+            ids={x["id"] for x in protected}
+            tail=[x for x in result if x["id"] not in ids];r.shuffle(tail)
+            return protected+tail
         r.shuffle(result)
         return result
     today=dt.date.today()
@@ -266,7 +339,7 @@ def main():
     recent=[(recent_score(x),x) for x in ranked]
     trending=[x for _,x in sorted([(v,x) for v,x in recent if v is not None],key=lambda a:(-a[0],a[1]["id"]))[:70]]
     shuffle=choose([x for x in eligible.values() if x.get("vote_count",0)>=5 and x.get("vote_average",0)>=6.5],200,.75,str(today),25)
-    must=choose([x for x in ranked if x["id"] in visible_ids and x.get("vote_count",0)>=30 and x.get("vote_average",0)>=7],200,.85,str(today.isocalendar()[:2]),25)
+    must=choose([x for x in ranked if x["id"] in visible_ids and x.get("vote_count",0)>=30 and x.get("vote_average",0)>=7 and (not pop_culture(x) or crime_led(x) or preferred(x))],200,.85,str(today.isocalendar()[:2]),40)
     movie_pool=[x for x in ranked if x["type"]=="movie" and x.get("poster") and x.get("vote_count",0)>=20 and x.get("vote_average",0)>=6.5]
     movies=sorted(movie_pool,key=lambda x:(-movie_rank(x)[0],-movie_rank(x)[1],x["id"]))[:300]
     assert not any(pop_culture(x) and not crime_led(x) and not any(k in PRIMARY and visible(x,k) for k in x["subjects"]) for x in movies[:100])
@@ -289,5 +362,6 @@ def main():
     print(json.dumps(audit,indent=2))
     print("Subject visibility audit:",json.dumps({k:{"visible":len(row),"candidate":sum(k in x["subjects"] for x in data),"under_3_votes":sum(x.get("vote_count",0)<3 for x in row)} for k,row in rows.items()}))
     print("new-trending:", " | ".join(x["title"] for x in trending[:15]))
-    for k,row in rows.items():print(k,":"," | ".join(x["title"] for x in row[:8]))
+    for k,row in rows.items():print(k,":"," | ".join(x["title"] for x in row[:15]))
+    print("Must Watch protected first 15:", " | ".join(x["title"] for x in must[:15]))
 if __name__=="__main__":main()
