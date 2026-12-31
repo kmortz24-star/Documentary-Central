@@ -1,9 +1,9 @@
 {
-  "date": "2026-12-30",
+  "date": "2026-12-31",
   "discovery_week": "2026-W53",
-  "next_cursor": 240,
-  "master_before": 7761,
-  "master_after": 7764,
+  "next_cursor": 360,
+  "master_before": 7764,
+  "master_after": 7767,
   "requested": 300,
   "updated": 200,
   "added": 3,
